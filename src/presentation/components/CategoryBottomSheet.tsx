@@ -57,6 +57,7 @@ export const CategoryBottomSheet: React.FC<CategoryBottomSheetProps> = ({
     <Modal
       visible={visible}
       transparent
+      statusBarTranslucent
       animationType="slide"
       onRequestClose={onClose}
     >
@@ -206,6 +207,8 @@ const styles = StyleSheet.create({
   sheetContainer: {
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
+    borderBottomLeftRadius: 0,
+    borderBottomRightRadius: 0,
     paddingHorizontal: 18,
     maxHeight: '80%',
   },

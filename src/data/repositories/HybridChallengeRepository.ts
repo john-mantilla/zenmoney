@@ -2,37 +2,40 @@
  * ZenMoney — Repositorio Híbrido de Desafíos (HybridChallengeRepository)
  *
  * Maneja la persistencia y consulta de desafíos de 7 días (tanto predefinidos
- * como los generados dinámicamente por la IA).
+ * como los generados dinámicamente por la IA) usando AsyncStorage multiplataforma
+ * con fallback en memoria compartida.
  */
 
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Challenge } from '@/src/domain/entities/Challenge';
 
 const STORAGE_KEY = '@zenmoney_active_challenges_v1';
 
-export class HybridChallengeRepository {
-  private inMemoryChallenges: Challenge[] = [];
+// Caché compartida a nivel de módulo para entornos sin AsyncStorage disponible (ej. tests)
+let sharedMemoryChallenges: Challenge[] = [];
 
+export class HybridChallengeRepository {
   async getAll(): Promise<Challenge[]> {
     try {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        const stored = window.localStorage.getItem(STORAGE_KEY);
-        if (stored) {
-          return JSON.parse(stored);
-        }
+      const stored = await AsyncStorage.getItem(STORAGE_KEY);
+      if (stored) {
+        const parsed: Challenge[] = JSON.parse(stored);
+        sharedMemoryChallenges = parsed;
+        return parsed;
       }
     } catch {
-      // Fallback a memoria local si no hay localStorage
+      // Fallback a memoria compartida si AsyncStorage no está disponible
     }
-    return this.inMemoryChallenges;
+    return sharedMemoryChallenges;
   }
 
   async saveAll(challenges: Challenge[]): Promise<void> {
-    this.inMemoryChallenges = challenges;
+    sharedMemoryChallenges = challenges;
     try {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(challenges));
-      }
-    } catch {}
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(challenges));
+    } catch {
+      // Fallback silencioso a memoria compartida
+    }
   }
 
   async create(newChallenge: Challenge): Promise<Challenge> {

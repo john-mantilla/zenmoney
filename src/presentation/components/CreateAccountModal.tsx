@@ -16,8 +16,10 @@ import { useAppTheme } from '@/src/presentation/theme';
 import { Account, AccountType } from '@/src/domain/entities/Account';
 import { getAccountBrandInfo, inferAccountBrand } from '@/src/presentation/theme/accountBrands';
 import { useAccountPreferenceStore } from '@/src/infrastructure/state/accountPreferenceStore';
+import { formatThousandsInput, parseFormattedAmount } from '@/src/domain/utils/financialMath';
 import { AccountIcon } from './AccountIcon';
 import { AccountIconPicker } from './AccountIconPicker';
+import { ZenAmountInput } from './ZenAmountInput';
 
 export interface CreateAccountData {
   name: string;
@@ -109,7 +111,7 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
       setAccountColor(editingAccount.color || brand.color || '');
       setAccountIcon(editingAccount.icon || brand.icon || '');
       setIsManualIcon(Boolean(editingAccount.icon));
-      setInitialBalanceInput(String(editingAccount.initialBalance || '0'));
+      setInitialBalanceInput(editingAccount.initialBalance ? formatThousandsInput(String(Math.round(editingAccount.initialBalance)), true) : '0');
       setClosingDay(editingAccount.closingDay ? String(editingAccount.closingDay) : '');
       setPaymentDay(editingAccount.paymentDay ? String(editingAccount.paymentDay) : '');
       setIsPrivate(!!editingAccount.isPrivate);
@@ -203,7 +205,7 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
     setErrorMsg(null);
 
     try {
-      const balance = parseFloat(initialBalanceInput.replace(/[^0-9.-]/g, '')) || 0;
+      const balance = parseFormattedAmount(initialBalanceInput) || 0;
       await onSave({
         name: accountName.trim(),
         type: accountType,
@@ -231,7 +233,7 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
   const activeColor = accountColor || theme.colors.primary;
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" transparent statusBarTranslucent onRequestClose={onClose}>
       <TouchableWithoutFeedback onPress={onClose}>
         <View style={styles.backdrop}>
           <TouchableWithoutFeedback onPress={(e) => e.stopPropagation()}>
@@ -253,9 +255,13 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
               {/* Header Row */}
               <View style={styles.headerRow}>
                 <View style={styles.headerTitleContainer}>
-                  <View style={[styles.headerIconBadge, { backgroundColor: activeColor + '20' }]}>
-                    <AccountIcon icon={accountIcon} size={28} />
-                  </View>
+                  <AccountIcon
+                    icon={accountIcon}
+                    size={42}
+                    backgroundColor={activeColor}
+                    color="#FFFFFF"
+                    style={{ borderRadius: 12 }}
+                  />
                   <View style={{ flex: 1 }}>
                     <Text style={[theme.typography.h3, { color: theme.colors.onSurface, fontWeight: '700' }]}>
                       {editingAccount ? 'Editar Cuenta' : 'Nueva Cuenta o Deuda'}
@@ -428,12 +434,12 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
 
                 {/* Saldo Inicial */}
                 {!editingAccount && (
-                  <TextInput
+                  <ZenAmountInput
                     label={`Saldo Inicial (${currency === 'COP' ? '$ COP' : `${currency} (${currency === 'USD' ? 'US$' : currency === 'EUR' ? '€' : currency})`})`}
                     value={initialBalanceInput}
-                    onChangeText={(txt) => setInitialBalanceInput(txt.replace(/[^0-9.-]/g, ''))}
-                    mode="outlined"
-                    keyboardType="numeric"
+                    onChangeFormatted={setInitialBalanceInput}
+                    numpadTitle="Saldo Inicial"
+                    allowNegative
                     placeholder="0"
                     style={styles.input}
                     disabled={isSaving}
@@ -506,18 +512,23 @@ export const CreateAccountModal: React.FC<CreateAccountModalProps> = ({
                   <Switch value={isDefault} onValueChange={setIsDefault} color="#F59E0B" disabled={isSaving} />
                 </View>
 
-                {/* Botón de Acción Principal */}
+                <View style={{ height: 8 }} />
+              </ScrollView>
+
+              {/* Footer fijo */}
+              <View style={{ borderTopWidth: 1, borderTopColor: theme.colors.outline + '15', paddingTop: 12, marginTop: 4 }}>
                 <Button
                   mode="contained"
                   onPress={handleSave}
                   loading={isSaving}
                   disabled={isSaving || !accountName.trim()}
-                  style={[styles.saveBtn, { backgroundColor: theme.colors.primary }]}
+                  buttonColor={theme.colors.primary}
+                  style={styles.saveBtn}
                   contentStyle={{ paddingVertical: 6 }}
                 >
                   {editingAccount ? 'Guardar Cambios' : 'Crear Cuenta'}
                 </Button>
-              </ScrollView>
+              </View>
             </Surface>
           </TouchableWithoutFeedback>
         </View>
@@ -535,9 +546,10 @@ const styles = StyleSheet.create({
     padding: Platform.OS === 'web' ? 20 : 0,
   },
   modalCard: {
-    borderRadius: 24,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
+    borderBottomLeftRadius: Platform.OS === 'web' ? 24 : 0,
+    borderBottomRightRadius: Platform.OS === 'web' ? 24 : 0,
     width: '100%',
     maxWidth: Platform.OS === 'web' ? 620 : '100%',
     maxHeight: Platform.OS === 'web' ? ('85vh' as any) : '90%',

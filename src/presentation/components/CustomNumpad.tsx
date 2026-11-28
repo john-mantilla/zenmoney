@@ -22,6 +22,8 @@ interface CustomNumpadProps {
   onConfirm?: () => void;
   /** Texto del botón de confirmación */
   confirmText?: string;
+  /** Permite iniciar con signo negativo (ej. saldo inicial de deuda) */
+  allowNegative?: boolean;
 }
 
 /**
@@ -60,6 +62,7 @@ export function CustomNumpad({
   onChangeValue,
   onConfirm,
   confirmText = 'Guardar',
+  allowNegative = false,
 }: CustomNumpadProps) {
   const theme = useAppTheme();
 
@@ -85,7 +88,12 @@ export function CustomNumpad({
     }
 
     if (['+', '-', '×', '÷'].includes(key)) {
-      if (!current || current === '0') return;
+      if (!current || current === '0') {
+        if (key === '-' && allowNegative) {
+          onChangeValue('-');
+        }
+        return;
+      }
       const lastChar = current.slice(-1);
       if (['+', '-', '×', '÷'].includes(lastChar)) {
         onChangeValue(current.slice(0, -1) + key);
@@ -221,8 +229,9 @@ interface NumpadBottomSheetProps {
   visible: boolean;
   value: string;
   onChangeValue: (val: string) => void;
-  onClose: () => void;
+  onClose: (finalValue?: string) => void;
   title?: string;
+  allowNegative?: boolean;
 }
 
 /**
@@ -235,6 +244,7 @@ export function NumpadBottomSheet({
   onChangeValue,
   onClose,
   title = 'Ingresar Monto',
+  allowNegative = false,
 }: NumpadBottomSheetProps) {
   const theme = useAppTheme();
   const insets = useSafeAreaInsets();
@@ -244,7 +254,7 @@ export function NumpadBottomSheet({
   const handleClose = () => {
     const evaluated = evaluateExpression(value);
     onChangeValue(evaluated);
-    onClose();
+    onClose(evaluated);
   };
 
   const formattedDisplay = /[+\-×÷]/.test(value)
@@ -255,6 +265,7 @@ export function NumpadBottomSheet({
     <Modal
       visible={visible}
       transparent
+      statusBarTranslucent
       animationType="slide"
       onRequestClose={handleClose}
     >
@@ -299,6 +310,7 @@ export function NumpadBottomSheet({
             onChangeValue={onChangeValue}
             onConfirm={handleClose}
             confirmText="Aplicar"
+            allowNegative={allowNegative}
           />
         </Surface>
       </View>

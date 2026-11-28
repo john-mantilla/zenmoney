@@ -16,6 +16,9 @@ import { useAppTheme } from '@/src/presentation/theme';
 import { Category } from '@/src/domain/entities/Category';
 import { Budget } from '@/src/domain/entities/Budget';
 import { SmartBudgetSuggestionCard } from './SmartBudgetSuggestionCard';
+import { formatThousandsInput, parseFormattedAmount } from '@/src/domain/utils/financialMath';
+import { CategoryBottomSheet } from './CategoryBottomSheet';
+import { ZenAmountInput } from './ZenAmountInput';
 import { SuggestRealisticBudget } from '@/src/domain/usecases/SuggestRealisticBudget';
 import { Transaction } from '@/src/domain/entities/Transaction';
 
@@ -72,7 +75,7 @@ export const CreateBudgetModal: React.FC<CreateBudgetModalProps> = ({
     if (editingBudget) {
       setSelectedCategoryId(editingBudget.categoryId);
       const limitVal = editingBudget.amountLimit ?? (editingBudget as any).amount;
-      setLimitAmount(limitVal !== undefined && limitVal !== null ? String(limitVal) : '');
+      setLimitAmount(limitVal !== undefined && limitVal !== null ? formatThousandsInput(String(Math.round(limitVal))) : '');
       const isIndividual = editingBudget.scope === 'individual' || editingBudget.ownerUserId !== null;
       setSelectedScope(isIndividual ? 'individual' : 'family');
       setBudgetStartMode('current');
@@ -81,7 +84,7 @@ export const CreateBudgetModal: React.FC<CreateBudgetModalProps> = ({
       setIsOverride(Boolean(editingBudget.isOverride));
       setOverrideReason(editingBudget.overrideReason || '');
     } else {
-      const firstNonPrivate = categories.find((c) => !c.isPrivate) || categories[0];
+      const firstNonPrivate = categories.find((c) => !c.isPrivate && !c.name.toLowerCase().includes('ingreso')) || categories[0];
       setSelectedCategoryId(firstNonPrivate ? firstNonPrivate.id : '');
       setLimitAmount('');
       setSelectedScope('family');
@@ -109,7 +112,7 @@ export const CreateBudgetModal: React.FC<CreateBudgetModalProps> = ({
       return;
     }
 
-    const val = parseFloat(limitAmount.replace(/[^0-9.]/g, ''));
+    const val = parseFormattedAmount(limitAmount);
     if (isNaN(val) || val <= 0) {
       setErrorMsg('Ingresa un monto válido mayor a cero.');
       return;
@@ -150,7 +153,7 @@ export const CreateBudgetModal: React.FC<CreateBudgetModalProps> = ({
   const childrenOf = (parentId: string) => visibleCategories.filter((c) => c.parentCategoryId === parentId);
 
   // Sugerencia inteligente en tiempo real
-  const numVal = parseFloat(limitAmount) || 0;
+  const numVal = parseFormattedAmount(limitAmount) || 0;
   const realTimeSug =
     selectedCategoryId && numVal > 0
       ? SuggestRealisticBudget.execute(
@@ -164,7 +167,8 @@ export const CreateBudgetModal: React.FC<CreateBudgetModalProps> = ({
       : null;
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+    <>
+      <Modal visible={visible} animationType="slide" transparent statusBarTranslucent onRequestClose={onClose}>
       <TouchableWithoutFeedback onPress={onClose}>
         <View style={styles.backdrop}>
           <TouchableWithoutFeedback onPress={(e) => e.stopPropagation()}>
@@ -224,7 +228,7 @@ export const CreateBudgetModal: React.FC<CreateBudgetModalProps> = ({
                       activeOpacity={0.7}
                       onPress={() => {
                         triggerHaptic();
-                        setIsCategoryPickerOpen(!isCategoryPickerOpen);
+                        setIsCategoryPickerOpen(true);
                       }}
                       style={[
                         styles.categorySelectorCard,
@@ -240,63 +244,11 @@ export const CreateBudgetModal: React.FC<CreateBudgetModalProps> = ({
                       <Text style={[theme.typography.body, { flex: 1, fontWeight: '600', color: selectedCat ? theme.colors.onSurface : theme.customColors.textSecondary }]}>
                         {selectedCat ? selectedCat.name : 'Seleccionar Categoría'}
                       </Text>
-                      <MaterialCommunityIcons name={isCategoryPickerOpen ? 'chevron-up' : 'chevron-down'} size={20} color={theme.colors.onSurface} />
+                      <MaterialCommunityIcons name="chevron-down" size={20} color={theme.colors.onSurface} />
                     </TouchableOpacity>
-
-                    {/* Acordeón Desplegable de Categorías */}
-                    {isCategoryPickerOpen && (
-                      <Surface style={[styles.categoryListContainer, { backgroundColor: theme.colors.surface, borderColor: theme.colors.outline + '30' }]}>
-                        <ScrollView style={{ maxHeight: 220 }} nestedScrollEnabled showsVerticalScrollIndicator={false}>
-                          {parents.map((parent) => {
-                            const children = childrenOf(parent.id);
-                            const isParentSelected = selectedCategoryId === parent.id;
-                            return (
-                              <View key={parent.id}>
-                                <TouchableOpacity
-                                  activeOpacity={0.7}
-                                  onPress={() => {
-                                    triggerHaptic();
-                                    setSelectedCategoryId(parent.id);
-                                    setIsCategoryPickerOpen(false);
-                                  }}
-                                  style={[styles.categoryRow, isParentSelected && { backgroundColor: theme.colors.primaryContainer + '60' }]}
-                                >
-                                  <MaterialCommunityIcons name={(parent.icon as any) || 'folder-outline'} size={18} color={parent.color || theme.colors.primary} style={{ marginRight: 8 }} />
-                                  <Text style={{ flex: 1, fontWeight: isParentSelected ? '700' : '600', color: isParentSelected ? theme.colors.primary : theme.colors.onSurface }}>
-                                    {parent.name}
-                                  </Text>
-                                  {isParentSelected && <MaterialCommunityIcons name="check" size={18} color={theme.colors.primary} />}
-                                </TouchableOpacity>
-                                {children.map((child) => {
-                                  const isChildSelected = selectedCategoryId === child.id;
-                                  return (
-                                    <TouchableOpacity
-                                      key={child.id}
-                                      activeOpacity={0.7}
-                                      onPress={() => {
-                                        triggerHaptic();
-                                        setSelectedCategoryId(child.id);
-                                        setIsCategoryPickerOpen(false);
-                                      }}
-                                      style={[styles.childCategoryRow, isChildSelected && { backgroundColor: theme.colors.primaryContainer + '40' }]}
-                                    >
-                                      <MaterialCommunityIcons name="subdirectory-arrow-right" size={16} color={theme.customColors.textSecondary} style={{ marginRight: 6 }} />
-                                      <Text style={{ flex: 1, fontSize: 13, color: isChildSelected ? theme.colors.primary : theme.colors.onSurface, fontWeight: isChildSelected ? '700' : '400' }}>
-                                        {child.name}
-                                      </Text>
-                                      {isChildSelected && <MaterialCommunityIcons name="check" size={16} color={theme.colors.primary} />}
-                                    </TouchableOpacity>
-                                  );
-                                })}
-                              </View>
-                            );
-                          })}
-                        </ScrollView>
-                      </Surface>
-                    )}
                   </View>
                 ) : (
-                  <Surface style={[styles.categoryReadonly, { backgroundColor: theme.colors.surfaceVariant + '50' }]}>
+                  <Surface elevation={0} style={[styles.categoryReadonly, { backgroundColor: theme.colors.surfaceVariant + '50' }]}>
                     <MaterialCommunityIcons name="tag-outline" size={20} color={theme.colors.primary} style={{ marginRight: 8 }} />
                     <Text style={[theme.typography.h4, { color: theme.colors.onSurface, fontWeight: '700' }]}>
                       {getCategoryName(editingBudget.categoryId)}
@@ -305,16 +257,15 @@ export const CreateBudgetModal: React.FC<CreateBudgetModalProps> = ({
                 )}
 
                 {/* Monto Límite Mensual */}
-                <TextInput
+                <ZenAmountInput
                   label="Monto Límite Mensual ($ COP)"
                   value={limitAmount}
-                  onChangeText={(txt) => {
-                    setLimitAmount(txt.replace(/[^0-9.]/g, ''));
+                  onChangeFormatted={(txt) => {
+                    setLimitAmount(txt);
                     setErrorMsg(null);
                   }}
-                  mode="outlined"
-                  keyboardType="numeric"
-                  placeholder="500000"
+                  numpadTitle="Monto Límite Mensual"
+                  placeholder="500.000"
                   style={styles.input}
                   disabled={isSaving}
                 />
@@ -324,7 +275,7 @@ export const CreateBudgetModal: React.FC<CreateBudgetModalProps> = ({
                   <View style={{ marginBottom: 14 }}>
                     <SmartBudgetSuggestionCard
                       suggestion={realTimeSug}
-                      onApplySuggestion={(newVal) => setLimitAmount(String(newVal))}
+                      onApplySuggestion={(newVal) => setLimitAmount(formatThousandsInput(String(Math.round(newVal))))}
                     />
                   </View>
                 )}
@@ -552,48 +503,64 @@ export const CreateBudgetModal: React.FC<CreateBudgetModalProps> = ({
                   />
                 </View>
 
-                {/* Botones de Acción */}
-                <View style={styles.actionsRow}>
-                  {editingBudget && onDelete && (
-                    <Button
-                      mode="outlined"
-                      onPress={async () => {
-                        try {
-                          setIsSaving(true);
-                          setErrorMsg(null);
-                          await onDelete();
-                          onClose();
-                        } catch (err: any) {
-                          setErrorMsg(err?.message || 'Error al eliminar el presupuesto.');
-                        } finally {
-                          setIsSaving(false);
-                        }
-                      }}
-                      loading={isSaving}
-                      disabled={isSaving}
-                      textColor={theme.colors.error}
-                      style={{ borderColor: theme.colors.error + '40', borderRadius: 12 }}
-                    >
-                      Eliminar
-                    </Button>
-                  )}
-                  <Button
-                    mode="contained"
-                    onPress={handleSave}
-                    loading={isSaving}
-                    disabled={isSaving || !limitAmount.trim()}
-                    style={[styles.saveBtn, { backgroundColor: theme.colors.primary, flex: 1 }]}
-                    contentStyle={{ paddingVertical: 4 }}
-                  >
-                    Guardar
-                  </Button>
-                </View>
+                <View style={{ height: 12 }} />
               </ScrollView>
+
+              {/* Botones de Acción Fijos al Pie */}
+              <View style={[styles.actionsRow, { borderTopWidth: 1, borderTopColor: theme.colors.outline + '15', paddingTop: 12, marginTop: 4 }]}>
+                {editingBudget && onDelete && (
+                  <Button
+                    mode="outlined"
+                    onPress={async () => {
+                      try {
+                        setIsSaving(true);
+                        setErrorMsg(null);
+                        await onDelete();
+                        onClose();
+                      } catch (err: any) {
+                        setErrorMsg(err?.message || 'Error al eliminar el presupuesto.');
+                      } finally {
+                        setIsSaving(false);
+                      }
+                    }}
+                    loading={isSaving}
+                    disabled={isSaving}
+                    textColor={theme.colors.error}
+                    style={{ borderColor: theme.colors.error + '40', borderRadius: 12 }}
+                  >
+                    Eliminar
+                  </Button>
+                )}
+                <Button
+                  mode="contained"
+                  onPress={handleSave}
+                  loading={isSaving}
+                  disabled={isSaving || !limitAmount.trim()}
+                  buttonColor={theme.colors.primary}
+                  style={[styles.saveBtn, { flex: 1 }]}
+                  contentStyle={{ paddingVertical: 4 }}
+                >
+                  Guardar
+                </Button>
+              </View>
             </Surface>
           </TouchableWithoutFeedback>
         </View>
       </TouchableWithoutFeedback>
     </Modal>
+
+    <CategoryBottomSheet
+      visible={isCategoryPickerOpen}
+      categories={visibleCategories}
+      selectedCategoryId={selectedCategoryId}
+      onSelect={(catId) => {
+        setSelectedCategoryId(catId);
+        setIsCategoryPickerOpen(false);
+      }}
+      onClose={() => setIsCategoryPickerOpen(false)}
+      excludeNamesContaining="ingreso"
+    />
+  </>
   );
 };
 
@@ -606,9 +573,10 @@ const styles = StyleSheet.create({
     padding: Platform.OS === 'web' ? 20 : 0,
   },
   modalCard: {
-    borderRadius: 24,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
+    borderBottomLeftRadius: Platform.OS === 'web' ? 24 : 0,
+    borderBottomRightRadius: Platform.OS === 'web' ? 24 : 0,
     width: '100%',
     maxWidth: Platform.OS === 'web' ? 620 : '100%',
     maxHeight: Platform.OS === 'web' ? ('85vh' as any) : '90%',

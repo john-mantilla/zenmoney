@@ -7,9 +7,10 @@
  */
 
 import React, { useState, useMemo } from 'react';
-import { View, StyleSheet, ScrollView, Dimensions, Pressable, Platform } from 'react-native';
-import { Modal, Portal, Text, IconButton, Surface, Chip, Divider, Button } from 'react-native-paper';
+import { View, StyleSheet, ScrollView, Dimensions, Pressable, Platform, Modal, TouchableWithoutFeedback } from 'react-native';
+import { Text, IconButton, Surface, Chip, Divider, Button } from 'react-native-paper';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppTheme } from '@/src/presentation/theme';
 import { Transaction } from '@/src/domain/entities/Transaction';
 import { Category } from '@/src/domain/entities/Category';
@@ -35,6 +36,7 @@ export const DailySpendingAnalysisModal: React.FC<Props> = ({
   month,
 }) => {
   const theme = useAppTheme();
+  const insets = useSafeAreaInsets();
   const screenWidth = Dimensions.get('window').width;
 
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
@@ -78,31 +80,44 @@ export const DailySpendingAnalysisModal: React.FC<Props> = ({
   };
 
   return (
-    <Portal>
-      <Modal
-        visible={visible}
-        onDismiss={onDismiss}
-        contentContainerStyle={[
-          styles.modalContainer,
-          {
-            backgroundColor: theme.colors.surface,
-            borderColor: theme.colors.outline + '40',
-          },
-        ]}
-      >
-        <View style={styles.header}>
-          <View style={{ flex: 1 }}>
-            <Text style={[theme.typography.caption, { color: theme.colors.primary, fontWeight: '700', textTransform: 'uppercase' }]}>
-              Comportamiento de Gastos
-            </Text>
-            <Text style={[theme.typography.h2, { color: theme.colors.onSurface, textTransform: 'capitalize', fontWeight: 'bold' }]}>
-              {monthName}
-            </Text>
-          </View>
-          <IconButton icon="close" size={24} iconColor={theme.colors.onSurface} onPress={onDismiss} />
-        </View>
+    <Modal visible={visible} animationType="slide" transparent statusBarTranslucent onRequestClose={onDismiss}>
+      <TouchableWithoutFeedback onPress={onDismiss}>
+        <View style={styles.backdrop}>
+          <TouchableWithoutFeedback onPress={(e) => e.stopPropagation()}>
+            <Surface
+              style={[
+                styles.modalCard,
+                {
+                  backgroundColor: theme.colors.surface,
+                  paddingBottom: Math.max(insets.bottom, 20),
+                },
+              ]}
+              elevation={5}
+            >
+              {/* Handle Bar */}
+              <View style={styles.dragHandleContainer}>
+                <View style={[styles.dragHandle, { backgroundColor: theme.colors.outline + '40' }]} />
+              </View>
 
-        <ScrollView contentContainerStyle={styles.scrollBody} showsVerticalScrollIndicator={false}>
+              {/* Header Row */}
+              <View style={styles.headerRow}>
+                <View style={styles.headerTitleContainer}>
+                  <View style={[styles.headerIconBadge, { backgroundColor: theme.colors.primaryContainer }]}>
+                    <MaterialCommunityIcons name="chart-bar" size={22} color={theme.colors.primary} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={[theme.typography.h3, { color: theme.colors.onSurface, fontWeight: '700' }]}>
+                      Comportamiento de Gastos
+                    </Text>
+                    <Text style={[theme.typography.caption, { color: theme.customColors.textSecondary, textTransform: 'capitalize' }]}>
+                      {monthName}
+                    </Text>
+                  </View>
+                </View>
+                <IconButton icon="close" size={20} onPress={onDismiss} style={{ margin: 0 }} />
+              </View>
+
+              <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={styles.scrollBody} showsVerticalScrollIndicator={false}>
           {/* Selector de Categorías (Chips horizontales) */}
           <View style={{ marginBottom: 12 }}>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
@@ -379,26 +394,61 @@ export const DailySpendingAnalysisModal: React.FC<Props> = ({
             </View>
           )}
         </ScrollView>
-      </Modal>
-    </Portal>
+            </Surface>
+          </TouchableWithoutFeedback>
+        </View>
+      </TouchableWithoutFeedback>
+    </Modal>
   );
 };
 
 const styles = StyleSheet.create({
-  modalContainer: {
-    margin: 16,
-    borderRadius: 20,
-    maxHeight: '90%',
-    padding: 16,
-    borderWidth: 1,
-    alignSelf: 'center',
-    width: Platform.OS === 'web' ? Math.min(Dimensions.get('window').width - 32, 600) : '94%',
+  backdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.55)',
+    justifyContent: Platform.OS === 'web' ? 'center' : 'flex-end',
+    alignItems: Platform.OS === 'web' ? 'center' : 'stretch',
+    padding: Platform.OS === 'web' ? 20 : 0,
   },
-  header: {
+  modalCard: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderBottomLeftRadius: Platform.OS === 'web' ? 24 : 0,
+    borderBottomRightRadius: Platform.OS === 'web' ? 24 : 0,
+    width: '100%',
+    maxWidth: Platform.OS === 'web' ? 660 : '100%',
+    maxHeight: Platform.OS === 'web' ? ('85vh' as any) : '90%',
+    paddingHorizontal: 20,
+    alignSelf: 'center',
+    overflow: 'hidden',
+  },
+  dragHandleContainer: {
+    alignItems: 'center',
+    paddingVertical: 12,
+  },
+  dragHandle: {
+    width: 40,
+    height: 5,
+    borderRadius: 3,
+  },
+  headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
+    marginBottom: 14,
+  },
+  headerTitleContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    flex: 1,
+  },
+  headerIconBadge: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   scrollBody: {
     paddingBottom: 16,

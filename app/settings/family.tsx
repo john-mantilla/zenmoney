@@ -12,6 +12,7 @@ import { supabase } from '@/src/infrastructure/supabase/client';
 import { AppAlert } from '@/src/presentation/services/AppAlert';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
+import { ZenBottomSheet } from '@/src/presentation/components/ZenBottomSheet';
 
 interface FamilyMember {
   id: string;
@@ -481,68 +482,68 @@ export default function SettingsFamilyScreen() {
         )}
       </ScrollView>
 
-      {/* ─── PORTAL DIÁLOGOS ───────────────────────────────────────────── */}
-      <Portal>
-        {/* DIÁLOGO 1: INVITAR MIEMBRO */}
-        <Dialog
-          visible={isInviteDialogVisible}
-          onDismiss={() => setIsInviteDialogVisible(false)}
-          style={{
-            borderRadius: 20,
-            maxWidth: Platform.OS === 'web' ? 560 : '100%',
-            width: '100%',
-            alignSelf: 'center',
-          }}
-        >
-          <Dialog.Title>Invitar miembro a la familia</Dialog.Title>
-          <Dialog.Content>
-            {inviteError && (
-              <HelperText type="error" visible={!!inviteError}>
-                {inviteError}
-              </HelperText>
-            )}
-            <TextInput
-              label="Correo electrónico"
-              value={inviteEmail}
-              onChangeText={setInviteEmail}
-              mode="outlined"
-              keyboardType="email-address"
-              autoCapitalize="none"
-              style={styles.dialogInput}
-              disabled={sendingInvite}
-            />
-
-            <Text style={[theme.typography.caption, { marginBottom: 8, color: theme.customColors.textSecondary }]}>
-              Rol asignado:
-            </Text>
-            <SegmentedButtons
-              value={inviteRole}
-              onValueChange={val => setInviteRole(val as any)}
-              buttons={[
-                { value: 'editor', label: 'Editor (Registra)', disabled: sendingInvite },
-                { value: 'viewer', label: 'Visor (Solo Lee)', disabled: sendingInvite },
-              ]}
-            />
-          </Dialog.Content>
-          <Dialog.Actions>
+      {/* ─── BOTTOM SHEET: INVITAR MIEMBRO ─────────────────────────────── */}
+      <ZenBottomSheet
+        visible={isInviteDialogVisible}
+        onClose={() => !sendingInvite && setIsInviteDialogVisible(false)}
+        title="Invitar a la familia"
+        subtitle="Comparte presupuestos y cuentas familiares"
+        icon="account-plus-outline"
+        footer={
+          <View style={{ flexDirection: 'row', gap: 10 }}>
             <Button
+              mode="outlined"
               onPress={() => setIsInviteDialogVisible(false)}
               textColor={theme.customColors.textSecondary}
               disabled={sendingInvite}
+              style={{ borderRadius: 12, borderColor: theme.colors.outline + '40' }}
             >
               Cancelar
             </Button>
             <Button
               mode="contained"
+              buttonColor={theme.colors.primary}
               onPress={handleSendInvitation}
               loading={sendingInvite}
               disabled={sendingInvite || !inviteEmail.trim()}
-              style={{ marginLeft: 8 }}
+              style={{ borderRadius: 14, flex: 1 }}
             >
               Enviar Invitación
             </Button>
-          </Dialog.Actions>
-        </Dialog>
+          </View>
+        }
+      >
+        {inviteError && (
+          <HelperText type="error" visible={!!inviteError}>
+            {inviteError}
+          </HelperText>
+        )}
+        <TextInput
+          label="Correo electrónico"
+          value={inviteEmail}
+          onChangeText={setInviteEmail}
+          mode="outlined"
+          keyboardType="email-address"
+          autoCapitalize="none"
+          style={styles.dialogInput}
+          disabled={sendingInvite}
+        />
+
+        <Text style={[theme.typography.caption, { marginBottom: 8, color: theme.customColors.textSecondary }]}>
+          Rol asignado:
+        </Text>
+        <SegmentedButtons
+          value={inviteRole}
+          onValueChange={val => setInviteRole(val as any)}
+          buttons={[
+            { value: 'editor', label: 'Editor (Registra)', disabled: sendingInvite },
+            { value: 'viewer', label: 'Visor (Solo Lee)', disabled: sendingInvite },
+          ]}
+        />
+      </ZenBottomSheet>
+
+      {/* ─── PORTAL DIÁLOGOS DE CONFIRMACIÓN ────────────────────────────── */}
+      <Portal>
 
         {/* DIÁLOGO 2: DESVINCULAR MIEMBRO */}
         <Dialog

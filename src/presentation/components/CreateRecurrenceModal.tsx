@@ -27,6 +27,9 @@ import { useAppTheme } from '../theme';
 import { Account } from '@/src/domain/entities/Account';
 import { Category } from '@/src/domain/entities/Category';
 import { RecurringRule, FrequencyType } from '@/src/domain/entities/RecurringRule';
+import { formatThousandsInput, parseFormattedAmount } from '@/src/domain/utils/financialMath';
+import { CategoryBottomSheet } from './CategoryBottomSheet';
+import { ZenAmountInput } from './ZenAmountInput';
 
 interface CreateRecurrenceModalProps {
   visible: boolean;
@@ -95,7 +98,7 @@ export const CreateRecurrenceModal: React.FC<CreateRecurrenceModalProps> = ({
       if (editingRule) {
         setRecType(editingRule.type);
         setDescription(editingRule.description || '');
-        setAmount(editingRule.amount ? String(editingRule.amount) : '');
+        setAmount(editingRule.amount ? formatThousandsInput(String(Math.round(editingRule.amount))) : '');
         setFrequency(editingRule.frequency);
         setDayOfMonth(editingRule.dayOfMonth ? String(editingRule.dayOfMonth) : '5');
         setStartDate(editingRule.startDate || todayStr);
@@ -134,7 +137,7 @@ export const CreateRecurrenceModal: React.FC<CreateRecurrenceModalProps> = ({
 
   const handleSave = async () => {
     triggerHaptic();
-    const numAmount = parseFloat(amount.replace(/[^0-9.]/g, ''));
+    const numAmount = parseFormattedAmount(amount);
     if (isNaN(numAmount) || numAmount <= 0) {
       setErrorMsg('Por favor ingresa un monto válido mayor a 0.');
       return;
@@ -193,18 +196,16 @@ export const CreateRecurrenceModal: React.FC<CreateRecurrenceModalProps> = ({
   };
 
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="slide"
-      onRequestClose={onClose}
-    >
-      <TouchableWithoutFeedback onPress={onClose}>
-        <View style={styles.backdrop}>
-          <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-            style={styles.keyboardContainer}
-          >
+    <>
+      <Modal
+        visible={visible}
+        transparent
+        statusBarTranslucent
+        animationType="slide"
+        onRequestClose={onClose}
+      >
+        <TouchableWithoutFeedback onPress={onClose}>
+          <View style={styles.backdrop}>
             <TouchableWithoutFeedback onPress={(e) => e.stopPropagation()}>
               <Surface
                 style={[
@@ -344,14 +345,14 @@ export const CreateRecurrenceModal: React.FC<CreateRecurrenceModalProps> = ({
                       <Text style={[theme.typography.amountLarge, { color: theme.colors.primary, marginRight: 6 }]}>
                         $
                       </Text>
-                      <TextInput
+                      <ZenAmountInput
                         value={amount}
-                        onChangeText={(txt) => {
-                          setAmount(txt.replace(/[^0-9.]/g, ''));
+                        onChangeFormatted={(txt) => {
+                          setAmount(txt);
                           setErrorMsg(null);
                         }}
-                        placeholder="0.00"
-                        keyboardType="numeric"
+                        numpadTitle="Monto Recurrente"
+                        placeholder="0"
                         mode="flat"
                         underlineColor="transparent"
                         activeUnderlineColor="transparent"
@@ -607,7 +608,7 @@ export const CreateRecurrenceModal: React.FC<CreateRecurrenceModalProps> = ({
                         ]}
                         onPress={() => {
                           triggerHaptic();
-                          setShowCategoryDropdown(!showCategoryDropdown);
+                          setShowCategoryDropdown(true);
                         }}
                       >
                         <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -622,139 +623,57 @@ export const CreateRecurrenceModal: React.FC<CreateRecurrenceModalProps> = ({
                           </Text>
                         </View>
                         <MaterialCommunityIcons
-                          name={showCategoryDropdown ? 'chevron-up' : 'chevron-down'}
+                          name="chevron-down"
                           size={20}
                           color={theme.customColors.textSecondary}
                         />
                       </Pressable>
-
-                      {showCategoryDropdown && (
-                        <Surface
-                          style={[
-                            styles.categoryDropdownContainer,
-                            { backgroundColor: theme.colors.surface, borderColor: theme.colors.outline + '30' },
-                          ]}
-                          elevation={2}
-                        >
-                          <ScrollView style={{ maxHeight: 200 }} nestedScrollEnabled={true} showsVerticalScrollIndicator={true}>
-                            {parentCategories.map((parent) => {
-                              const subcats = getSubcategories(parent.id);
-                              const isParentSelected = categoryId === parent.id;
-                              return (
-                                <View key={parent.id} style={styles.categoryGroupItem}>
-                                  <Pressable
-                                    style={[
-                                      styles.categoryRowItem,
-                                      isParentSelected && { backgroundColor: theme.colors.primary + '15' },
-                                    ]}
-                                    onPress={() => {
-                                      triggerHaptic();
-                                      setCategoryId(parent.id);
-                                      setShowCategoryDropdown(false);
-                                    }}
-                                  >
-                                    <MaterialCommunityIcons
-                                      name={(parent.icon as any) || 'folder-outline'}
-                                      size={18}
-                                      color={parent.color || theme.colors.primary}
-                                      style={{ marginRight: 8 }}
-                                    />
-                                    <Text
-                                      style={[
-                                        theme.typography.bodySmall,
-                                        {
-                                          color: isParentSelected ? theme.colors.primary : theme.colors.onSurface,
-                                          fontWeight: isParentSelected ? '700' : '600',
-                                          flex: 1,
-                                        },
-                                      ]}
-                                    >
-                                      {parent.name}
-                                    </Text>
-                                    {isParentSelected && (
-                                      <MaterialCommunityIcons name="check" size={18} color={theme.colors.primary} />
-                                    )}
-                                  </Pressable>
-
-                                  {subcats.map((sub) => {
-                                    const isSubSelected = categoryId === sub.id;
-                                    return (
-                                      <Pressable
-                                        key={sub.id}
-                                        style={[
-                                          styles.categoryRowItem,
-                                          { paddingLeft: 32 },
-                                          isSubSelected && { backgroundColor: theme.colors.primary + '15' },
-                                        ]}
-                                        onPress={() => {
-                                          triggerHaptic();
-                                          setCategoryId(sub.id);
-                                          setShowCategoryDropdown(false);
-                                        }}
-                                      >
-                                        <MaterialCommunityIcons
-                                          name="subdirectory-arrow-right"
-                                          size={16}
-                                          color={theme.customColors.textSecondary}
-                                          style={{ marginRight: 6 }}
-                                        />
-                                        <Text
-                                          style={[
-                                            theme.typography.bodySmall,
-                                            {
-                                              color: isSubSelected ? theme.colors.primary : theme.customColors.textSecondary,
-                                              fontWeight: isSubSelected ? '700' : '400',
-                                              flex: 1,
-                                            },
-                                          ]}
-                                        >
-                                          {sub.name}
-                                        </Text>
-                                        {isSubSelected && (
-                                          <MaterialCommunityIcons name="check" size={18} color={theme.colors.primary} />
-                                        )}
-                                      </Pressable>
-                                    );
-                                  })}
-                                </View>
-                              );
-                            })}
-                          </ScrollView>
-                        </Surface>
-                      )}
                     </View>
                   )}
-
-                  {/* Acciones */}
-                  <View style={styles.actionsContainer}>
-                    <Button
-                      mode="outlined"
-                      onPress={onClose}
-                      textColor={theme.customColors.textSecondary}
-                      style={{ borderRadius: 12, borderColor: theme.colors.outline + '40' }}
-                      disabled={saving}
-                    >
-                      Cancelar
-                    </Button>
-                    <Button
-                      mode="contained"
-                      onPress={handleSave}
-                      loading={saving}
-                      disabled={saving || !amount || !description.trim() || !accountId}
-                      style={[styles.saveBtn, { backgroundColor: theme.colors.primary, flex: 1 }]}
-                      labelStyle={{ fontSize: 15, fontWeight: '700', paddingVertical: 2 }}
-                      icon="check-circle-outline"
-                    >
-                      {editingRule ? 'Guardar Cambios' : 'Crear Recurrencia'}
-                    </Button>
-                  </View>
                 </ScrollView>
+
+                {/* Acciones Fijas al Pie */}
+                <View style={[styles.actionsContainer, { borderTopWidth: 1, borderTopColor: theme.colors.outline + '15', paddingTop: 12, marginTop: 4 }]}>
+                  <Button
+                    mode="outlined"
+                    onPress={onClose}
+                    textColor={theme.customColors.textSecondary}
+                    style={{ borderRadius: 12, borderColor: theme.colors.outline + '40' }}
+                    disabled={saving}
+                  >
+                    Cancelar
+                  </Button>
+                  <Button
+                    mode="contained"
+                    onPress={handleSave}
+                    loading={saving}
+                    disabled={saving || !amount || !description.trim() || !accountId}
+                    buttonColor={theme.colors.primary}
+                    style={[styles.saveBtn, { flex: 1 }]}
+                    labelStyle={{ fontSize: 15, fontWeight: '700', paddingVertical: 2 }}
+                    icon="check-circle-outline"
+                  >
+                    {editingRule ? 'Guardar Cambios' : 'Crear Recurrencia'}
+                  </Button>
+                </View>
               </Surface>
             </TouchableWithoutFeedback>
-          </KeyboardAvoidingView>
-        </View>
-      </TouchableWithoutFeedback>
-    </Modal>
+          </View>
+        </TouchableWithoutFeedback>
+      </Modal>
+
+      <CategoryBottomSheet
+        visible={showCategoryDropdown}
+        categories={categories}
+        selectedCategoryId={categoryId}
+        onSelect={(catId) => {
+          setCategoryId(catId);
+          setShowCategoryDropdown(false);
+        }}
+        onClose={() => setShowCategoryDropdown(false)}
+        excludeNamesContaining="ingreso"
+      />
+    </>
   );
 };
 
@@ -772,9 +691,13 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
   },
   sheetContainer: {
-    borderRadius: 24,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
+    borderBottomLeftRadius: Platform.OS === 'web' ? 24 : 0,
+    borderBottomRightRadius: Platform.OS === 'web' ? 24 : 0,
+    width: '100%',
+    maxWidth: Platform.OS === 'web' ? 620 : '100%',
+    alignSelf: 'center',
     paddingHorizontal: 20,
     maxHeight: Platform.OS === 'web' ? ('85vh' as any) : '90%',
     overflow: 'hidden',
@@ -853,9 +776,10 @@ const styles = StyleSheet.create({
   amountTextInput: {
     backgroundColor: 'transparent',
     fontSize: 32,
-    textAlign: 'center',
-    minWidth: 120,
+    textAlign: 'left',
+    minWidth: 36,
     height: 48,
+    paddingHorizontal: 0,
   },
   inputGroup: {
     marginBottom: 16,

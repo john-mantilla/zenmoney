@@ -33,9 +33,16 @@ export const HabitSettingsSection: React.FC<HabitSettingsSectionProps> = ({
     isCategoryActive,
   } = useHabitSettingsStore();
 
-  // Estado del acordeón de categorías (cerrado por defecto para evitar pantallas largas)
+  // Estado del acordeón de opciones avanzadas y de categorías (cerrados por defecto)
+  const [isOptionsExpanded, setIsOptionsExpanded] = useState(false);
   const [isCategoriesExpanded, setIsCategoriesExpanded] = useState(false);
   const [searchFilter, setSearchFilter] = useState('');
+
+  const enabledSubOptionsCount = [
+    settings.weekendWeightEnabled,
+    settings.notificationsEnabled,
+    settings.microSweepEnabled,
+  ].filter(Boolean).length;
 
   // Estadísticas de categorías activas
   const activeCount = useMemo(() => {
@@ -67,7 +74,7 @@ export const HabitSettingsSection: React.FC<HabitSettingsSectionProps> = ({
             <Text variant="titleMedium" style={{ fontWeight: '700', color: theme.colors.onSurface }}>
               Hábitos Atómicos y Safe-to-Spend
             </Text>
-            <Text variant="bodySmall" style={{ color: theme.colors.outline, marginTop: 2 }}>
+            <Text variant="bodySmall" style={{ color: theme.customColors.textSecondary, marginTop: 2 }}>
               Disponible diario dinámico y micro-decisiones de gasto
             </Text>
           </View>
@@ -83,12 +90,47 @@ export const HabitSettingsSection: React.FC<HabitSettingsSectionProps> = ({
         <>
           <Divider style={styles.divider} />
 
-          {/* ─── 2. OPCIONES AVANZADAS COMPACTAS ────────────────────────── */}
+          {/* ─── 2. RESUMEN PLEGABLE DE OPCIONES Y CATEGORÍAS ───────────── */}
+          <TouchableOpacity
+            onPress={() => setIsOptionsExpanded(!isOptionsExpanded)}
+            activeOpacity={0.7}
+            style={styles.accordionHeader}
+          >
+            <View style={styles.accordionTitleRow}>
+              <MaterialCommunityIcons
+                name="tune-variant"
+                size={20}
+                color={theme.colors.primary}
+              />
+              <View style={{ flex: 1, marginLeft: 10 }}>
+                <Text variant="titleSmall" style={{ fontWeight: '700', color: theme.colors.onSurface }}>
+                  Configurar reglas y categorías
+                </Text>
+                <Text variant="bodySmall" style={{ color: theme.customColors.textSecondary, fontSize: 11 }}>
+                  {enabledSubOptionsCount}/3 ajustes activos
+                  {categories.length > 0 ? ` · ${activeCount}/${categories.length} categorías` : ''}
+                </Text>
+              </View>
+            </View>
+            <MaterialCommunityIcons
+              name={isOptionsExpanded ? 'chevron-up' : 'chevron-down'}
+              size={22}
+              color={theme.colors.onSurfaceVariant}
+            />
+          </TouchableOpacity>
+
+          {isOptionsExpanded && (
+            <View style={{ marginTop: 4 }}>
+              <Divider style={styles.subDivider} />
+
+              {/* ─── OPCIONES AVANZADAS COMPACTAS ────────────────────────── */}
           <List.Item
             title="Ponderar Fin de Semana (1.5x)"
+            titleNumberOfLines={2}
             titleStyle={{ fontSize: 14, fontWeight: '600', color: theme.colors.onSurface }}
             description="Mayor cuota de viernes a domingo compensando entre semana"
-            descriptionStyle={{ fontSize: 11, color: theme.colors.outline }}
+            descriptionNumberOfLines={2}
+            descriptionStyle={{ fontSize: 12, color: theme.customColors.textSecondary }}
             left={(props) => <List.Icon {...props} icon="calendar-weekend" />}
             right={() => (
               <Switch
@@ -104,9 +146,11 @@ export const HabitSettingsSection: React.FC<HabitSettingsSectionProps> = ({
 
           <List.Item
             title="Notificaciones y Nudges"
+            titleNumberOfLines={2}
             titleStyle={{ fontSize: 14, fontWeight: '600', color: theme.colors.onSurface }}
             description="Recordatorios sutiles con botones de registro en 1 toque"
-            descriptionStyle={{ fontSize: 11, color: theme.colors.outline }}
+            descriptionNumberOfLines={2}
+            descriptionStyle={{ fontSize: 12, color: theme.customColors.textSecondary }}
             left={(props) => <List.Icon {...props} icon="bell-ring-outline" />}
             right={() => (
               <Switch
@@ -122,9 +166,11 @@ export const HabitSettingsSection: React.FC<HabitSettingsSectionProps> = ({
 
           <List.Item
             title="Micro-Sweep (Barrido de Ahorro)"
+            titleNumberOfLines={2}
             titleStyle={{ fontSize: 14, fontWeight: '600', color: theme.colors.onSurface }}
             description="Transferir excedente diario no gastado a metas de ahorro"
-            descriptionStyle={{ fontSize: 11, color: theme.colors.outline }}
+            descriptionNumberOfLines={2}
+            descriptionStyle={{ fontSize: 12, color: theme.customColors.textSecondary }}
             left={(props) => <List.Icon {...props} icon="piggy-bank-outline" />}
             right={() => (
               <Switch
@@ -156,7 +202,7 @@ export const HabitSettingsSection: React.FC<HabitSettingsSectionProps> = ({
                     <Text variant="titleSmall" style={{ fontWeight: '700', color: theme.colors.onSurface }}>
                       Personalizar por Categoría
                     </Text>
-                    <Text variant="bodySmall" style={{ color: theme.colors.outline, fontSize: 11 }}>
+                    <Text variant="bodySmall" style={{ color: theme.customColors.textSecondary, fontSize: 11 }}>
                       {activeCount === categories.length
                         ? `Todas activas (${activeCount})`
                         : `${activeCount} de ${categories.length} activas`}
@@ -266,6 +312,8 @@ export const HabitSettingsSection: React.FC<HabitSettingsSectionProps> = ({
               )}
             </>
           )}
+            </View>
+          )}
         </>
       )}
     </Surface>
@@ -274,10 +322,11 @@ export const HabitSettingsSection: React.FC<HabitSettingsSectionProps> = ({
 
 const styles = StyleSheet.create({
   container: {
-    borderRadius: 16,
+    borderRadius: 18,
     padding: 16,
-    marginHorizontal: 16,
-    marginVertical: 10,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(0,0,0,0.06)',
   },
   masterRow: {
     flexDirection: 'row',
@@ -302,21 +351,21 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   divider: {
-    marginVertical: 12,
+    marginVertical: 10,
   },
   subDivider: {
-    marginVertical: 4,
+    marginVertical: 2,
     opacity: 0.5,
   },
   compactListItem: {
-    paddingVertical: 4,
+    paddingVertical: 2,
     paddingHorizontal: 0,
   },
   accordionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 10,
+    paddingVertical: 6,
     borderRadius: 12,
   },
   accordionTitleRow: {

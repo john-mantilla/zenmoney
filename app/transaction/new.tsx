@@ -14,6 +14,7 @@ import { useAuthStore } from '@/src/infrastructure/auth/authStore';
 import { useAppTheme } from '@/src/presentation/theme';
 import { getAccountBrandInfo } from '@/src/presentation/theme/accountBrands';
 import { CategoryPickerMenu, NetworkStatusBar, CustomNumpad, NumpadBottomSheet, VoicePulseWave, CategoryBottomSheet, LiveBudgetMeter, MicroCelebrationModal, CelebrationType, InstallmentSelector, CategorySplitSheet, PeriodSplitSelector } from '@/src/presentation/components';
+import { ZenBottomSheet } from '@/src/presentation/components/ZenBottomSheet';
 import { CalculateRegistrationStreak } from '@/src/domain/usecases/CalculateRegistrationStreak';
 import { hapticLight, hapticSuccess } from '@/src/infrastructure/utils/haptics';
 import { HybridAccountRepository } from '@/src/data/repositories/HybridAccountRepository';
@@ -2359,90 +2360,74 @@ export default function NewTransactionScreen() {
         initialCategoryId={selectedSubCategoryId || selectedParentCategoryId || null}
       />
 
-      {/* ─── PORTAL: DIÁLOGO SELECTOR DE CUENTAS ──────────────────────────── */}
-      <Portal>
-        <Dialog
-          visible={isAccountSheetVisible}
-          onDismiss={() => setIsAccountSheetVisible(false)}
-          style={{
-            maxHeight: '80%',
-            borderRadius: 16,
-            maxWidth: Platform.OS === 'web' ? 560 : '100%',
-            width: '100%',
-            alignSelf: 'center',
-          }}
-        >
-          <Dialog.Title>
-            {accountSelectorTarget === 'destination' ? 'Seleccionar Cuenta Destino' : 'Seleccionar Cuenta Origen'}
-          </Dialog.Title>
-          <Dialog.ScrollArea style={{ paddingHorizontal: 0 }}>
-            <ScrollView contentContainerStyle={{ paddingHorizontal: 24, paddingVertical: 8 }}>
-              {accounts.map(acc => {
-                const brand = getAccountBrandInfo(acc);
-                const isSelected = accountSelectorTarget === 'origin' ? accountId === acc.id : transferToAccountId === acc.id;
-                const isDisabled = accountSelectorTarget === 'destination' && acc.id === accountId;
+      {/* ─── BOTTOM SHEET: SELECTOR DE CUENTAS ──────────────────────────── */}
+      <ZenBottomSheet
+        visible={isAccountSheetVisible}
+        onClose={() => setIsAccountSheetVisible(false)}
+        title={accountSelectorTarget === 'destination' ? 'Cuenta Destino' : 'Cuenta Origen'}
+        subtitle="Selecciona la cuenta para este movimiento"
+        icon="bank-outline"
+      >
+        {accounts.map(acc => {
+          const brand = getAccountBrandInfo(acc);
+          const isSelected = accountSelectorTarget === 'origin' ? accountId === acc.id : transferToAccountId === acc.id;
+          const isDisabled = accountSelectorTarget === 'destination' && acc.id === accountId;
 
-                return (
-                  <TouchableOpacity
-                    key={acc.id}
-                    activeOpacity={0.7}
-                    disabled={isDisabled}
-                    onPress={() => {
-                      if (accountSelectorTarget === 'origin') {
-                        setAccountId(acc.id);
-                        if (acc.type !== 'credit_card') {
-                          setIsInstallments(false);
-                        }
-                      } else {
-                        setTransferToAccountId(acc.id);
-                      }
-                      setIsAccountSheetVisible(false);
-                    }}
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      paddingVertical: 12,
-                      paddingHorizontal: 12,
-                      borderRadius: 12,
-                      marginBottom: 6,
-                      backgroundColor: isSelected ? theme.colors.primaryContainer + '40' : 'transparent',
-                      borderWidth: isSelected ? 1.5 : 0,
-                      borderColor: theme.colors.primary,
-                      opacity: isDisabled ? 0.4 : 1,
-                    }}
-                  >
-                    <View
-                      style={{
-                        width: 38,
-                        height: 38,
-                        borderRadius: 19,
-                        backgroundColor: brand.color,
-                        justifyContent: 'center',
-                        alignItems: 'center',
-                        marginRight: 12,
-                      }}
-                    >
-                      <MaterialCommunityIcons name={brand.icon as any} size={20} color="#FFFFFF" />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={[theme.typography.body, { fontWeight: isSelected ? '700' : '500', color: theme.colors.onSurface }]}>
-                        {acc.name}
-                      </Text>
-                      <Text style={[theme.typography.caption, { color: theme.customColors.textSecondary }]}>
-                        {acc.type === 'bank' ? 'Banco' : acc.type === 'cash' ? 'Efectivo' : acc.type === 'credit_card' ? 'Tarjeta de Crédito' : acc.type === 'loan' ? 'Deuda / Préstamo' : 'Inversión'}
-                      </Text>
-                    </View>
-                    {isSelected && <MaterialCommunityIcons name="check" size={20} color={theme.colors.primary} />}
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          </Dialog.ScrollArea>
-          <Dialog.Actions>
-            <Button onPress={() => setIsAccountSheetVisible(false)}>Cerrar</Button>
-          </Dialog.Actions>
-        </Dialog>
-      </Portal>
+          return (
+            <TouchableOpacity
+              key={acc.id}
+              activeOpacity={0.7}
+              disabled={isDisabled}
+              onPress={() => {
+                if (accountSelectorTarget === 'origin') {
+                  setAccountId(acc.id);
+                  if (acc.type !== 'credit_card') {
+                    setIsInstallments(false);
+                  }
+                } else {
+                  setTransferToAccountId(acc.id);
+                }
+                setIsAccountSheetVisible(false);
+              }}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                paddingVertical: 12,
+                paddingHorizontal: 12,
+                borderRadius: 12,
+                marginBottom: 6,
+                backgroundColor: isSelected ? theme.colors.primaryContainer + '40' : 'transparent',
+                borderWidth: isSelected ? 1.5 : 0,
+                borderColor: theme.colors.primary,
+                opacity: isDisabled ? 0.4 : 1,
+              }}
+            >
+              <View
+                style={{
+                  width: 38,
+                  height: 38,
+                  borderRadius: 19,
+                  backgroundColor: brand.color,
+                  justifyContent: 'center',
+                  alignItems: 'center',
+                  marginRight: 12,
+                }}
+              >
+                <MaterialCommunityIcons name={brand.icon as any} size={20} color="#FFFFFF" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[theme.typography.body, { fontWeight: isSelected ? '700' : '500', color: theme.colors.onSurface }]}>
+                  {acc.name}
+                </Text>
+                <Text style={[theme.typography.caption, { color: theme.customColors.textSecondary }]}>
+                  {acc.type === 'bank' ? 'Banco' : acc.type === 'cash' ? 'Efectivo' : acc.type === 'credit_card' ? 'Tarjeta de Crédito' : acc.type === 'loan' ? 'Deuda / Préstamo' : 'Inversión'}
+                </Text>
+              </View>
+              {isSelected && <MaterialCommunityIcons name="check" size={20} color={theme.colors.primary} />}
+            </TouchableOpacity>
+          );
+        })}
+      </ZenBottomSheet>
 
       {/* Selector nativo de fecha para Android / iOS */}
       {showDatePicker && (
@@ -2478,35 +2463,51 @@ export default function NewTransactionScreen() {
         />
       )}
 
-      {/* Modal para crear etiquetas (Tags) */}
-      <Portal>
-        <Dialog visible={isTagModalVisible} onDismiss={() => setIsTagModalVisible(false)} style={{ backgroundColor: theme.colors.surface }}>
-          <Dialog.Title style={[theme.typography.h3, { color: theme.colors.onSurface }]}>Nueva Etiqueta</Dialog.Title>
-          <Dialog.Content>
-            <Text style={[theme.typography.body, { color: theme.customColors.textSecondary, marginBottom: 12 }]}>
-              Escribe un nombre corto para tu etiqueta. (Ej. "Viaje a Cartagena", "Sin conciliar").
-            </Text>
-            <TextInput
-              label="Nombre de la etiqueta"
-              value={newTagName}
-              onChangeText={setNewTagName}
+      {/* Bottom Sheet para crear etiquetas (Tags) */}
+      <ZenBottomSheet
+        visible={isTagModalVisible}
+        onClose={() => !isCreatingTag && setIsTagModalVisible(false)}
+        title="Nueva Etiqueta"
+        subtitle="Etiqueta rápida para organizar tus movimientos"
+        icon="tag-plus-outline"
+        footer={
+          <View style={{ flexDirection: 'row', gap: 10 }}>
+            <Button
               mode="outlined"
-              autoFocus
-              maxLength={25}
+              onPress={() => setIsTagModalVisible(false)}
               disabled={isCreatingTag}
-              onSubmitEditing={handleCreateTag}
-            />
-          </Dialog.Content>
-          <Dialog.Actions>
-            <Button onPress={() => setIsTagModalVisible(false)} disabled={isCreatingTag} textColor={theme.customColors.textSecondary}>
+              textColor={theme.customColors.textSecondary}
+              style={{ borderRadius: 12, borderColor: theme.colors.outline + '40' }}
+            >
               Cancelar
             </Button>
-            <Button onPress={handleCreateTag} loading={isCreatingTag} disabled={!newTagName.trim() || isCreatingTag} textColor={theme.colors.primary}>
+            <Button
+              mode="contained"
+              buttonColor={theme.colors.primary}
+              onPress={handleCreateTag}
+              loading={isCreatingTag}
+              disabled={!newTagName.trim() || isCreatingTag}
+              style={{ borderRadius: 14, flex: 1 }}
+            >
               Guardar
             </Button>
-          </Dialog.Actions>
-        </Dialog>
-      </Portal>
+          </View>
+        }
+      >
+        <Text style={[theme.typography.bodySmall, { color: theme.customColors.textSecondary, marginBottom: 12 }]}>
+          Escribe un nombre corto para tu etiqueta (ej. "Viaje a Cartagena", "Sin conciliar").
+        </Text>
+        <TextInput
+          label="Nombre de la etiqueta"
+          value={newTagName}
+          onChangeText={setNewTagName}
+          mode="outlined"
+          autoFocus
+          maxLength={25}
+          disabled={isCreatingTag}
+          onSubmitEditing={handleCreateTag}
+        />
+      </ZenBottomSheet>
     </KeyboardAvoidingView>
   );
 }

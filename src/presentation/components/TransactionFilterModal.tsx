@@ -68,7 +68,7 @@ export const TransactionFilterModal: React.FC<TransactionFilterModalProps> = ({
   const activeAccounts = accounts.filter((a) => a.isActive);
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" transparent statusBarTranslucent onRequestClose={onClose}>
       <TouchableWithoutFeedback onPress={onClose}>
         <View style={styles.backdrop}>
           <TouchableWithoutFeedback onPress={(e) => e.stopPropagation()}>
@@ -257,29 +257,32 @@ export const TransactionFilterModal: React.FC<TransactionFilterModalProps> = ({
                   </>
                 )}
 
-                {/* Acciones de Limpiar y Aplicar */}
-                <View style={styles.actionsRow}>
-                  <Button
-                    mode="outlined"
-                    onPress={() => {
-                      triggerHaptic();
-                      onClearAll();
-                    }}
-                    textColor={theme.colors.error}
-                    style={{ borderColor: theme.colors.error + '40', borderRadius: 12 }}
-                  >
-                    Limpiar Filtros
-                  </Button>
-                  <Button
-                    mode="contained"
-                    onPress={onClose}
-                    style={[styles.applyBtn, { backgroundColor: theme.colors.primary, flex: 1 }]}
-                    contentStyle={{ paddingVertical: 4 }}
-                  >
-                    Aplicar Filtros
-                  </Button>
-                </View>
+                <View style={{ height: 8 }} />
               </ScrollView>
+
+              {/* Footer fijo de Limpiar y Aplicar */}
+              <View style={[styles.actionsRow, { borderTopWidth: 1, borderTopColor: theme.colors.outline + '15', paddingTop: 12, marginTop: 4 }]}>
+                <Button
+                  mode="outlined"
+                  onPress={() => {
+                    triggerHaptic();
+                    onClearAll();
+                  }}
+                  textColor={theme.colors.error}
+                  style={{ borderColor: theme.colors.error + '40', borderRadius: 12 }}
+                >
+                  Limpiar Filtros
+                </Button>
+                <Button
+                  mode="contained"
+                  buttonColor={theme.colors.primary}
+                  onPress={onClose}
+                  style={[styles.applyBtn, { flex: 1 }]}
+                  contentStyle={{ paddingVertical: 4 }}
+                >
+                  Aplicar Filtros
+                </Button>
+              </View>
             </Surface>
           </TouchableWithoutFeedback>
         </View>
@@ -297,9 +300,10 @@ const styles = StyleSheet.create({
     padding: Platform.OS === 'web' ? 20 : 0,
   },
   modalCard: {
-    borderRadius: 24,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
+    borderBottomLeftRadius: Platform.OS === 'web' ? 24 : 0,
+    borderBottomRightRadius: Platform.OS === 'web' ? 24 : 0,
     width: '100%',
     maxWidth: Platform.OS === 'web' ? 620 : '100%',
     maxHeight: Platform.OS === 'web' ? ('85vh' as any) : '90%',

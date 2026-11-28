@@ -12,11 +12,19 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Transaction } from '@/src/domain/entities/Transaction';
 import { HybridTransactionRepository } from '@/src/data/repositories/HybridTransactionRepository';
 import { HybridCategoryRepository } from '@/src/data/repositories/HybridCategoryRepository';
+import { HybridRecurringRuleRepository } from '@/src/data/repositories/HybridRecurringRuleRepository';
 import { DetectHabitPatterns } from '@/src/domain/usecases/DetectHabitPatterns';
 import { useHabitStore } from '@/src/infrastructure/state/habitStore';
 import { HabitPattern } from '@/src/domain/entities/HabitPattern';
+import { getLocalDateString } from '@/src/domain/utils/dateUtils';
+import { supabase } from '@/src/infrastructure/supabase/client';
+import { withTimeout } from '@/src/infrastructure/utils/network';
 
 const DISMISSED_ALERTS_KEY = 'zenmoney:dismissed_smart_alerts';
+const MAX_STORED_DISMISSED = 200;
+
+// Registro en memoria de la sesión actual para evitar reapariciones por latencia de I/O
+const sessionDismissedIds = new Set<string>();
 
 export interface SmartAlert {
   id: string; // Firma única para deduplicación y persistencia de descarte
@@ -33,6 +41,7 @@ export interface SmartAlert {
 export class AnomalyDetectorService {
   private txRepo = new HybridTransactionRepository();
   private catRepo = new HybridCategoryRepository();
+  private recurringRepo = new HybridRecurringRuleRepository();
 
   /**
    * Escanea anomalías activas y filtra aquellas que el usuario ya haya descartado.
@@ -43,7 +52,7 @@ export class AnomalyDetectorService {
       const now = new Date();
       const ninetyDaysAgo = new Date();
       ninetyDaysAgo.setDate(now.getDate() - 90);
-      const startDate = ninetyDaysAgo.toISOString().split('T')[0];
+      const startDate = getLocalDateString(ninetyDaysAgo);
 
       const txs = await this.txRepo.getAll({ startDate }, preferCache);
       const expenses = txs.filter((tx) => tx.type === 'expense' && tx.status === 'confirmed');
@@ -51,7 +60,7 @@ export class AnomalyDetectorService {
       const duplicates = this.detectDuplicates(expenses);
       rawAlerts.push(...duplicates);
 
-      const subscriptions = this.detectHiddenSubscriptions(expenses);
+      const subscriptions = await this.detectHiddenSubscriptions(expenses, preferCache);
       rawAlerts.push(...subscriptions);
 
       const habits = this.detectLifestyleHabits(expenses, subscriptions);
@@ -63,39 +72,91 @@ export class AnomalyDetectorService {
       console.error('[AnomalyDetectorService] Error scanning anomalies:', err);
     }
 
-    const dismissedIds = await this.getDismissedAlertIds();
-    return rawAlerts.filter((alert) => !dismissedIds.includes(alert.id));
+    const dismissedIds = await this.getDismissedAlertIds(preferCache);
+    return rawAlerts.filter((alert) => !dismissedIds.has(alert.id));
   }
 
   /**
-   * Guarda de forma permanente el ID de una alerta descartada para que no vuelva a aparecer.
+   * Guarda de forma persistente (sesión + AsyncStorage + user_metadata en Supabase)
+   * el ID de una alerta descartada para que no vuelva a aparecer entre dispositivos.
    */
   static async dismissAlert(alertId: string): Promise<void> {
+    sessionDismissedIds.add(alertId);
+
     try {
       const existing = await AsyncStorage.getItem(DISMISSED_ALERTS_KEY);
       const list: string[] = existing ? JSON.parse(existing) : [];
       if (!list.includes(alertId)) {
-        list.push(alertId);
-        await AsyncStorage.setItem(DISMISSED_ALERTS_KEY, JSON.stringify(list));
+        const trimmed = [...list, alertId].slice(-MAX_STORED_DISMISSED);
+        await AsyncStorage.setItem(DISMISSED_ALERTS_KEY, JSON.stringify(trimmed));
+
+        // Sincronizar con metadata del usuario en Supabase en segundo plano (sin bloquear UI)
+        withTimeout(supabase.auth.getUser(), 2500, null)
+          .then((res) => {
+            const remoteList: string[] = Array.isArray(
+              res?.data?.user?.user_metadata?.dismissed_smart_alerts
+            )
+              ? res!.data.user!.user_metadata!.dismissed_smart_alerts
+              : [];
+            if (!remoteList.includes(alertId) && res?.data?.user) {
+              const merged = Array.from(new Set([...remoteList, ...trimmed])).slice(
+                -MAX_STORED_DISMISSED
+              );
+              withTimeout(
+                supabase.auth.updateUser({ data: { dismissed_smart_alerts: merged } }),
+                2500,
+                null
+              ).catch(() => {});
+            }
+          })
+          .catch(() => {});
       }
     } catch (err) {
       console.warn('[AnomalyDetectorService] Error al guardar descarte de alerta:', err);
     }
   }
 
-  private async getDismissedAlertIds(): Promise<string[]> {
+  private async getDismissedAlertIds(preferCache = true): Promise<Set<string>> {
+    const merged = new Set<string>(sessionDismissedIds);
+
     try {
       const existing = await AsyncStorage.getItem(DISMISSED_ALERTS_KEY);
-      return existing ? JSON.parse(existing) : [];
+      const localList: string[] = existing ? JSON.parse(existing) : [];
+      localList.forEach((id) => merged.add(id));
+
+      if (!preferCache) {
+        const res = await withTimeout(supabase.auth.getUser(), 2000, null);
+        const remoteList: string[] = Array.isArray(
+          res?.data?.user?.user_metadata?.dismissed_smart_alerts
+        )
+          ? res!.data.user!.user_metadata!.dismissed_smart_alerts
+          : [];
+
+        if (remoteList.length > 0) {
+          let addedFromRemote = false;
+          remoteList.forEach((id) => {
+            if (!merged.has(id)) {
+              merged.add(id);
+              addedFromRemote = true;
+            }
+          });
+          if (addedFromRemote) {
+            const nextLocal = Array.from(merged).slice(-MAX_STORED_DISMISSED);
+            await AsyncStorage.setItem(DISMISSED_ALERTS_KEY, JSON.stringify(nextLocal));
+          }
+        }
+      }
     } catch {
-      return [];
+      // Mantener al menos sessionDismissedIds
     }
+
+    return merged;
   }
 
   private detectDuplicates(expenses: Transaction[]): SmartAlert[] {
     const alerts: SmartAlert[] = [];
     const recent = expenses.filter((tx) => {
-      const txDate = new Date(tx.transactionDate);
+      const txDate = new Date(`${tx.transactionDate.split('T')[0]}T12:00:00`);
       const diff = Date.now() - txDate.getTime();
       return diff <= 5 * 24 * 60 * 60 * 1000; // Últimos 5 días
     });
@@ -135,8 +196,18 @@ export class AnomalyDetectorService {
     return alerts;
   }
 
-  private detectHiddenSubscriptions(expenses: Transaction[]): SmartAlert[] {
+  private async detectHiddenSubscriptions(
+    expenses: Transaction[],
+    preferCache = true
+  ): Promise<SmartAlert[]> {
     const alerts: SmartAlert[] = [];
+    const existingHabits = useHabitStore.getState().habits;
+    let activeRules: { description: string | null; amount: number }[] = [];
+    try {
+      activeRules = await this.recurringRepo.getAllActive(preferCache);
+    } catch {
+      activeRules = [];
+    }
 
     // Agrupar por merchant o monto exacto
     const groups: Record<string, Transaction[]> = {};
@@ -155,10 +226,29 @@ export class AnomalyDetectorService {
       if (group.length >= 3) {
         // Verificar si ya es una suscripción conocida (isRecurringInstance)
         const alreadyRecurring = group.some((tx) => tx.isRecurringInstance || tx.recurringRuleId);
-        if (!alreadyRecurring) {
-          const sample = group[0];
-          const name = sample.merchantName || sample.description || 'Comercio';
-          const alertId = `subscription:${name.toLowerCase()}:${sample.amount}`;
+        if (alreadyRecurring) continue;
+
+        const sample = group[0];
+        const name = sample.merchantName || sample.description || 'Comercio';
+        const nameLower = name.toLowerCase().trim();
+
+        // Omitir si ya existe un hábito activo para este comercio
+        const hasActiveHabit = existingHabits.some(
+          (h) =>
+            h.merchantName?.toLowerCase().trim() === nameLower ||
+            h.title.toLowerCase().trim() === nameLower
+        );
+        if (hasActiveHabit) continue;
+
+        // Omitir si ya existe una regla recurrente activa que coincida con el comercio o descripción+monto
+        const hasActiveRule = activeRules.some((r) => {
+          const ruleDesc = (r.description || '').toLowerCase().trim();
+          if (!ruleDesc) return false;
+          return ruleDesc === nameLower || (ruleDesc.includes(nameLower) && r.amount === sample.amount);
+        });
+        if (hasActiveRule) continue;
+
+        const alertId = `subscription:${nameLower}:${sample.amount}`;
 
           // Calcular día de la semana más común en este grupo
           const dayCounts: Record<number, number> = {};
@@ -195,7 +285,6 @@ export class AnomalyDetectorService {
               icon: name.toLowerCase().includes('pizza') || name.toLowerCase().includes('domino') ? 'pizza' : 'repeat',
             },
           });
-        }
       }
     }
 
@@ -269,7 +358,7 @@ export class AnomalyDetectorService {
 
     for (const tx of expenses) {
       if (!tx.categoryId || !catTotals[tx.categoryId]) continue;
-      const txDate = new Date(tx.transactionDate);
+      const txDate = new Date(`${tx.transactionDate.split('T')[0]}T12:00:00`);
       const m = txDate.getMonth();
       const y = txDate.getFullYear();
 

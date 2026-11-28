@@ -101,6 +101,7 @@ export default function BudgetsScreen() {
   const [historicTxs, setHistoricTxs] = useState<Transaction[]>([]);
   const [calibrationSuggestions, setCalibrationSuggestions] = useState<RealisticBudgetSuggestion[]>([]);
   const [dismissedCalibrations, setDismissedCalibrations] = useState<Record<string, boolean>>({});
+  const [suggestionsExpanded, setSuggestionsExpanded] = useState(false);
 
   const toggleExpand = (catId: string) => {
     setExpandedCategories(prev => ({
@@ -774,82 +775,116 @@ export default function BudgetsScreen() {
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[theme.colors.primary]} />
         }
       >
-        {/* Banner(s) de Calibración Inteligente de Presupuesto */}
-        {calibrationSuggestions.map((sug) => {
-          if (dismissedCalibrations[sug.categoryId]) return null;
+        {/* Banner compacto colapsable de Calibración Inteligente de Presupuesto */}
+        {(() => {
+          const activeSuggestions = calibrationSuggestions.filter((sug) => !dismissedCalibrations[sug.categoryId]);
+          if (activeSuggestions.length === 0) return null;
+
           return (
-            <SmartBudgetSuggestionCard
-              key={sug.categoryId}
-              suggestion={sug}
-              onApplySuggestion={async (newAmount) => {
-                try {
-                  setIsLoading(true);
-                  const { userProfile } = require('@/src/infrastructure/auth/authStore').useAuthStore.getState();
-                  const currentUserId = userProfile?.id;
+            <View style={{ marginBottom: 14 }}>
+              <Pressable
+                onPress={() => setSuggestionsExpanded((prev) => !prev)}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  paddingHorizontal: 14,
+                  paddingVertical: 10,
+                  borderRadius: 14,
+                  backgroundColor: theme.colors.primaryContainer + '35',
+                  borderWidth: 1,
+                  borderColor: theme.colors.primary + '40',
+                }}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, marginRight: 8 }}>
+                  <MaterialCommunityIcons name="robot-outline" size={20} color={theme.colors.primary} />
+                  <Text style={[theme.typography.bodySmall, { fontWeight: '700', color: theme.colors.onSurface, flex: 1 }]} numberOfLines={1}>
+                    {activeSuggestions.length === 1
+                      ? '1 sugerencia para ajustar tu límite'
+                      : `${activeSuggestions.length} sugerencias para ajustar límites`}
+                  </Text>
+                </View>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 2 }}>
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: theme.colors.primary }}>
+                    {suggestionsExpanded ? 'Ocultar' : 'Ver'}
+                  </Text>
+                  <MaterialCommunityIcons
+                    name={suggestionsExpanded ? 'chevron-up' : 'chevron-down'}
+                    size={18}
+                    color={theme.colors.primary}
+                  />
+                </View>
+              </Pressable>
 
-                  // 1. Buscar si existe un presupuesto objetivo en los ítems principales o en subcategorías
-                  let targetBudget: Budget | undefined = undefined;
-                  for (const bp of budgetsProgress) {
-                    if (bp.categoryId === sug.categoryId && bp.budget) {
-                      targetBudget = bp.budget;
-                      break;
+              {suggestionsExpanded && activeSuggestions.map((sug) => (
+                <SmartBudgetSuggestionCard
+                  key={sug.categoryId}
+                  suggestion={sug}
+                  onApplySuggestion={async (newAmount) => {
+                    try {
+                      setIsLoading(true);
+                      const { userProfile } = require('@/src/infrastructure/auth/authStore').useAuthStore.getState();
+                      const currentUserId = userProfile?.id;
+
+                      let targetBudget: Budget | undefined = undefined;
+                      for (const bp of budgetsProgress) {
+                        if (bp.categoryId === sug.categoryId && bp.budget) {
+                          targetBudget = bp.budget;
+                          break;
+                        }
+                        const child = bp.children.find(c => c.categoryId === sug.categoryId || c.budget.categoryId === sug.categoryId);
+                        if (child?.budget) {
+                          targetBudget = child.budget;
+                          break;
+                        }
+                      }
+
+                      const scopeToUse = targetBudget?.scope || 'family';
+                      const ownerUserId = scopeToUse === 'individual' ? (targetBudget?.ownerUserId || currentUserId) : null;
+
+                      const existingTargetBudgets = await budgetRepo.getByMonth(selectedYear, selectedMonth);
+                      const exists = existingTargetBudgets.find(b => 
+                        b.categoryId === sug.categoryId && 
+                        b.scope === scopeToUse && 
+                        (scopeToUse === 'family' || b.ownerUserId === ownerUserId)
+                      );
+
+                      if (exists) {
+                        await budgetRepo.update(exists.id, {
+                          amountLimit: newAmount,
+                          scope: scopeToUse,
+                          ownerUserId,
+                        });
+                      } else {
+                        await budgetRepo.create({
+                          categoryId: sug.categoryId,
+                          amountLimit: newAmount,
+                          year: selectedYear,
+                          month: selectedMonth,
+                          scope: scopeToUse,
+                          ownerUserId,
+                        });
+                      }
+
+                      setDismissedCalibrations(prev => ({ ...prev, [sug.categoryId]: true }));
+                      hapticSuccess();
+                      AppAlert.alert('Presupuesto Actualizado', `Se ha aplicado la meta de $${newAmount.toLocaleString('es-CO')} a ${sug.categoryName} exitosamente.`);
+                      await loadData(true);
+                    } catch (err) {
+                      console.error('[Budgets] Error al aplicar sugerencia inteligente:', err);
+                      setErrorMsg('No se pudo aplicar la sugerencia de presupuesto.');
+                    } finally {
+                      setIsLoading(false);
                     }
-                    const child = bp.children.find(c => c.categoryId === sug.categoryId || c.budget.categoryId === sug.categoryId);
-                    if (child?.budget) {
-                      targetBudget = child.budget;
-                      break;
-                    }
-                  }
-
-                  const scopeToUse = targetBudget?.scope || 'family';
-                  const ownerUserId = scopeToUse === 'individual' ? (targetBudget?.ownerUserId || currentUserId) : null;
-
-                  // 2. Verificar si ya existe un registro explícito de presupuesto para este mes y año
-                  const existingTargetBudgets = await budgetRepo.getByMonth(selectedYear, selectedMonth);
-                  const exists = existingTargetBudgets.find(b => 
-                    b.categoryId === sug.categoryId && 
-                    b.scope === scopeToUse && 
-                    (scopeToUse === 'family' || b.ownerUserId === ownerUserId)
-                  );
-
-                  if (exists) {
-                    await budgetRepo.update(exists.id, {
-                      amountLimit: newAmount,
-                      scope: scopeToUse,
-                      ownerUserId,
-                    });
-                  } else {
-                    await budgetRepo.create({
-                      categoryId: sug.categoryId,
-                      amountLimit: newAmount,
-                      year: selectedYear,
-                      month: selectedMonth,
-                      scope: scopeToUse,
-                      ownerUserId,
-                    });
-                  }
-
-                  // 3. Ocultar la sugerencia aplicada
-                  setDismissedCalibrations(prev => ({ ...prev, [sug.categoryId]: true }));
-                  
-                  // Feedback táctil y visual
-                  hapticSuccess();
-                  AppAlert.alert('Presupuesto Actualizado', `Se ha aplicado la meta de $${newAmount.toLocaleString('es-CO')} a ${sug.categoryName} exitosamente.`);
-                  
-                  await loadData(true);
-                } catch (err) {
-                  console.error('[Budgets] Error al aplicar sugerencia inteligente:', err);
-                  setErrorMsg('No se pudo aplicar la sugerencia de presupuesto.');
-                } finally {
-                  setIsLoading(false);
-                }
-              }}
-              onDismiss={() => {
-                setDismissedCalibrations((prev) => ({ ...prev, [sug.categoryId]: true }));
-              }}
-            />
+                  }}
+                  onDismiss={() => {
+                    setDismissedCalibrations((prev) => ({ ...prev, [sug.categoryId]: true }));
+                  }}
+                />
+              ))}
+            </View>
           );
-        })}
+        })()}
 
         {/* ─── TARJETA CONSOLIDADA: RESUMEN DEL PRESUPUESTO ───────────────────────── */}
         <Surface style={[theme.shadows.sm, { backgroundColor: theme.colors.surface, borderRadius: 20, padding: 18, marginBottom: 20, borderWidth: 1, borderColor: theme.colors.outline + '30' }]}>

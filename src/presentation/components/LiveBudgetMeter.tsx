@@ -107,7 +107,7 @@ export const LiveBudgetMeter: React.FC<LiveBudgetMeterProps> = ({
   }, [level]);
 
   return (
-    <Surface style={[styles.card, { backgroundColor: theme.colors.surfaceVariant + '40', borderColor: statusColor + '40' }]}>
+    <Surface elevation={0} style={[styles.card, { backgroundColor: theme.colors.surfaceVariant + '40', borderColor: statusColor + '40' }]}>
       {/* Cabecera del Meter */}
       <View style={styles.headerRow}>
         <Text style={[styles.title, { color: theme.colors.onSurface }]}>

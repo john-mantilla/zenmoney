@@ -15,7 +15,10 @@ import {
   annualEffectiveToMonthlyRate,
   normalizeMonthlyRate,
   calculateMonthlyInstallment,
+  formatThousandsInput,
+  parseFormattedAmount,
 } from '@/src/domain/utils/financialMath';
+import { ZenAmountInput } from './ZenAmountInput';
 
 export interface ScenarioSimulatorCardProps {
   onApplyScenario: (scenario: LoanScenarioInput) => void;
@@ -32,14 +35,16 @@ export const ScenarioSimulatorCard: React.FC<ScenarioSimulatorCardProps> = ({
 
   const [name, setName] = useState(initialScenario?.name || 'Simulación de Crédito');
   const [type, setType] = useState<ScenarioType>(initialScenario?.type || 'card_purchase');
-  const [principalStr, setPrincipalStr] = useState(initialScenario ? String(initialScenario.principal) : '2000000');
+  const [principalStr, setPrincipalStr] = useState(
+    formatThousandsInput(initialScenario ? String(Math.round(initialScenario.principal)) : '2000000')
+  );
   const [monthsStr, setMonthsStr] = useState(initialScenario ? String(initialScenario.months) : '12');
   const [interestStr, setInterestStr] = useState(initialScenario ? String(initialScenario.interestRate) : '2.0');
   const [rateType, setRateType] = useState<InterestRateType>(initialScenario?.rateType || 'EM');
 
   // Cálculos dinámicos en vivo
   const calculations = useMemo(() => {
-    const principal = parseFloat(principalStr.replace(/[^0-9.]/g, '')) || 0;
+    const principal = parseFormattedAmount(principalStr) || 0;
     const months = parseInt(monthsStr.replace(/[^0-9]/g, ''), 10) || 1;
     const rawRate = parseFloat(interestStr.replace(/[^0-9.]/g, '')) || 0;
 
@@ -120,11 +125,11 @@ export const ScenarioSimulatorCard: React.FC<ScenarioSimulatorCardProps> = ({
       />
 
       {/* Monto Principal */}
-      <TextInput
+      <ZenAmountInput
         label="Monto Financiado ($ COP)"
         value={principalStr}
-        onChangeText={setPrincipalStr}
-        keyboardType="numeric"
+        onChangeFormatted={setPrincipalStr}
+        numpadTitle="Monto Financiado"
         mode="outlined"
         dense
         style={{ marginBottom: 8 }}

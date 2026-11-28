@@ -21,7 +21,8 @@ export const ChallengeCard: React.FC<ChallengeCardProps> = ({ challenge, onPress
   const theme = useAppTheme();
 
   const isCompletedAll = challenge.status === 'completed';
-  const mainColor = isCompletedAll ? '#059669' : '#F97316'; // Esmeralda si completó, Naranja Fuego si activo
+  const isFailed = challenge.status === 'failed';
+  const mainColor = isCompletedAll ? '#059669' : isFailed ? '#6B7280' : '#F97316'; // Esmeralda si completó, Gris si expiró, Naranja Fuego si activo
   const bgBadge = mainColor + '15';
 
   return (
@@ -112,10 +113,14 @@ export const ChallengeCard: React.FC<ChallengeCardProps> = ({ challenge, onPress
         <View style={[styles.footerBox, { backgroundColor: mainColor + '10' }]}>
           <Text style={[styles.footerText, { color: mainColor }]}>
             {isCompletedAll
-              ? `🎉 ¡Felicitaciones! Completaste los 7 días consecutivos. Ganaste la insignia "${challenge.rewardBadgeTitle}".`
-              : challenge.completedDays === 6
+              ? `🎉 ¡Felicitaciones! Completaste los ${challenge.targetDays} días. Ganaste la insignia "${challenge.rewardBadgeTitle}".`
+              : isFailed
+              ? `⏳ Ciclo finalizado con ${challenge.completedDays} de ${challenge.targetDays} días. ¡Empieza un nuevo ciclo hoy!`
+              : challenge.completedDays === 0
+              ? '🚀 ¡Hoy es un gran día para empezar! Registra 1 movimiento y completa tu primer día.'
+              : challenge.completedDays === challenge.targetDays - 1
               ? '🔥 ¡Solo te falta 1 día para lograr la semana perfecta! Registra hoy y completa el reto.'
-              : `💪 Vas en el día ${challenge.completedDays} de 7. Mantén el ritmo para asegurar tu hábito.`}
+              : `💪 Llevas ${challenge.completedDays} de ${challenge.targetDays} días completados. Mantén el ritmo para asegurar tu hábito.`}
           </Text>
         </View>
       </Pressable>

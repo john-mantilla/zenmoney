@@ -200,7 +200,8 @@ export default function SettingsScreen() {
           <Divider style={{ backgroundColor: theme.colors.outline + '15' }} />
 
           <List.Item
-            title="Ingresos y Gastos Recurrentes"
+            title="Movimientos Recurrentes"
+            titleNumberOfLines={2}
             titleStyle={{ fontWeight: '600', color: theme.colors.onSurface }}
             description={recurrencesCount !== null ? `${recurrencesCount} recurrencias` : 'Cargando...'}
             descriptionStyle={{ color: theme.customColors.textSecondary, fontSize: 12 }}

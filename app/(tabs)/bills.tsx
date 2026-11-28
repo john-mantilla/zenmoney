@@ -822,7 +822,7 @@ export default function BillsScreen() {
       </View>
 
       <ScrollView
-        contentContainerStyle={[styles.scrollContent, { paddingBottom: 100 }]}
+        contentContainerStyle={[styles.scrollContent, { paddingBottom: 120 }]}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[theme.colors.primary]} />
         }
@@ -862,9 +862,6 @@ export default function BillsScreen() {
               <Text style={[theme.typography.caption, { color: theme.customColors.textSecondary, fontWeight: '600' }]}>
                 Facturas pendientes este mes
               </Text>
-              <Button mode="text" compact icon="plus" onPress={openCreateDialog} labelStyle={{ fontSize: 12, fontWeight: '700', color: theme.colors.primary }}>
-                Nueva Factura
-              </Button>
             </View>
             
             <Text style={[theme.typography.amountLarge, { color: totalUnpaid > 0 ? '#DC2626' : '#059669', fontSize: 30, fontWeight: '800', marginBottom: 12 }]}>

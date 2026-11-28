@@ -117,12 +117,12 @@ export const AccountIconPicker: React.FC<AccountIconPickerProps> = ({
               style={styles.itemWrapper}
             >
               <Surface
-                elevation={isSelected ? 3 : 0}
+                elevation={0}
                 style={[
                   styles.iconCard,
                   {
                     backgroundColor: isSelected
-                      ? activeHighlight + '12'
+                      ? activeHighlight + '18'
                       : theme.colors.surfaceVariant + '35',
                     borderColor: isSelected ? activeHighlight : theme.colors.outline + '25',
                     borderWidth: isSelected ? 2 : 1,

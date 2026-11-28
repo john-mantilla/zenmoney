@@ -82,10 +82,17 @@ export default function RootLayout() {
   });
 
   useEffect(() => {
-    if (fontError) throw fontError;
+    if (fontError) {
+      if (Platform.OS === 'web') {
+        // En Web, fontfaceobserver puede exceder 12s en frío; no bloquear el renderizado
+        console.warn('[Fonts Web Timeout/Error]:', fontError.message);
+      } else {
+        throw fontError;
+      }
+    }
   }, [fontError]);
 
-  if (!fontsLoaded) {
+  if (!fontsLoaded && !(Platform.OS === 'web' && fontError)) {
     return null;
   }
 

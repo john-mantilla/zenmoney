@@ -13,6 +13,8 @@ import { useAppTheme } from '@/src/presentation/theme';
 import { SupabaseAccountRepository } from '@/src/data/repositories/SupabaseAccountRepository';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { formatThousandsInput, parseFormattedAmount } from '@/src/domain/utils/financialMath';
+import { ZenAmountInput } from '@/src/presentation/components/ZenAmountInput';
 
 type AccountTypeOption = 'cash' | 'bank' | 'credit_card';
 
@@ -35,7 +37,7 @@ export default function OnboardingScreen() {
     setErrorMsg(null);
 
     try {
-      const balanceNum = parseFloat(initialBalance.replace(/[^0-9.-]+/g, ''));
+      const balanceNum = parseFormattedAmount(initialBalance);
       if (isNaN(balanceNum)) {
         throw new Error('El saldo inicial ingresado no es válido.');
       }
@@ -107,17 +109,15 @@ export default function OnboardingScreen() {
             style={styles.segmented}
           />
 
-          <TextInput
+          <ZenAmountInput
             label="Saldo inicial disponible"
             value={initialBalance}
-            onChangeText={(txt) => {
-              // Permitir solo números y signos básicos
-              const cleaned = txt.replace(/[^0-9.-]+/g, '');
-              setInitialBalance(cleaned);
+            onChangeFormatted={(txt) => {
+              setInitialBalance(txt);
               setErrorMsg(null);
             }}
-            mode="outlined"
-            keyboardType="numeric"
+            numpadTitle="Saldo inicial disponible"
+            allowNegative
             placeholder="0"
             style={styles.input}
             disabled={isLoading}
@@ -134,7 +134,8 @@ export default function OnboardingScreen() {
             onPress={handleCreateFirstAccount}
             loading={isLoading}
             disabled={isLoading || !accountName || !initialBalance}
-            style={[styles.button, { backgroundColor: theme.colors.primary }]}
+            buttonColor={theme.colors.primary}
+            style={styles.button}
             labelStyle={theme.typography.button}
           >
             Comenzar con ZenMoney

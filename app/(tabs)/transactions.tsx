@@ -25,6 +25,7 @@ import { isOnlineFast } from '@/src/infrastructure/utils/network';
 import { SyncService } from '@/src/infrastructure/services/SyncService';
 import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { SmartSearchTransactions, SmartSearchResult } from '@/src/domain/usecases/SmartSearchTransactions';
+import { ZenBottomSheet } from '@/src/presentation/components/ZenBottomSheet';
 
 export default function TransactionsScreen() {
   const theme = useAppTheme();
@@ -381,8 +382,14 @@ export default function TransactionsScreen() {
   const formatDateTitle = (dateString: string) => {
     const parts = dateString.split('-');
     if (parts.length !== 3) return dateString;
-    const date = new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
-    return date.toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' });
+    const year = parseInt(parts[0], 10);
+    const date = new Date(year, parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+    const currentYear = new Date().getFullYear();
+    return date.toLocaleDateString('es-CO', {
+      day: 'numeric',
+      month: 'short',
+      ...(year !== currentYear ? { year: 'numeric' } : {}),
+    });
   };
 
   const getGroupedTransactionsByDate = () => {
@@ -612,7 +619,7 @@ export default function TransactionsScreen() {
         <Surface style={[styles.filterHeader, { backgroundColor: theme.colors.surface, borderBottomColor: theme.colors.outline + '20' }]} elevation={1}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <Searchbar
-              placeholder="Buscar concepto, comercio, $50k..."
+              placeholder="Buscar gasto, comercio..."
               onChangeText={(text) => {
                 setSearchQuery(text);
               }}
@@ -623,18 +630,19 @@ export default function TransactionsScreen() {
                 setSearchScope('month');
               }}
               style={[styles.searchBar, { flex: 1, backgroundColor: theme.colors.surfaceVariant, height: 42, borderRadius: 12 }]}
-              inputStyle={[theme.typography.body, { fontSize: 13, minHeight: 0 }]}
+              inputStyle={[theme.typography.body, { fontSize: 13, minHeight: 0, paddingRight: 4 }]}
             />
 
             <Button
               mode={activeFiltersCount > 0 ? 'contained' : 'outlined'}
               icon="tune-variant"
+              compact
               onPress={() => setIsFilterModalOpen(true)}
               style={{ borderRadius: 12, height: 42, justifyContent: 'center' }}
-              contentStyle={{ height: 42, paddingHorizontal: 8 }}
-              labelStyle={{ fontSize: 11, fontWeight: '700' }}
+              contentStyle={{ height: 42, paddingHorizontal: 6 }}
+              labelStyle={{ fontSize: 12, fontWeight: '700' }}
             >
-              {activeFiltersCount > 0 ? `(${activeFiltersCount})` : 'Filtros'}
+              {activeFiltersCount > 0 ? `${activeFiltersCount}` : 'Filtros'}
             </Button>
 
             <IconButton
@@ -930,14 +938,20 @@ export default function TransactionsScreen() {
           renderSectionHeader={({ section: { id, title, total } }) => (
             <Pressable onPress={() => toggleDateCollapse(id)}>
               <View style={[styles.sectionHeader, { backgroundColor: theme.colors.surfaceVariant }]}>
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, marginRight: 10 }}>
                   <MaterialCommunityIcons 
                     name={collapsedDates.has(id) ? 'chevron-down' : 'chevron-up'} 
                     size={20} 
                     color={theme.colors.onSurfaceVariant} 
-                    style={{ marginRight: 8 }} 
+                    style={{ marginRight: 6 }} 
                   />
-                  <Text style={[styles.sectionTitle, theme.typography.h3, { color: theme.colors.onSurfaceVariant, textTransform: 'capitalize' }]}>{title}</Text>
+                  <Text
+                    style={[styles.sectionTitle, theme.typography.h4, { color: theme.colors.onSurfaceVariant, textTransform: 'capitalize', flexShrink: 1 }]}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                  >
+                    {title}
+                  </Text>
                 </View>
                 <AmountDisplay amount={total} size="sm" type={total >= 0 ? 'income' : 'expense'} />
               </View>
@@ -1000,14 +1014,20 @@ export default function TransactionsScreen() {
           renderSectionHeader={({ section: { id, title, total } }) => (
             <Pressable onPress={() => toggleCategoryCollapse(id)}>
               <View style={[styles.sectionHeader, { backgroundColor: theme.colors.surfaceVariant }]}>
-                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1, marginRight: 10 }}>
                   <MaterialCommunityIcons 
                     name={collapsedCategories.has(id) ? 'chevron-down' : 'chevron-up'} 
                     size={20} 
                     color={theme.colors.onSurfaceVariant} 
-                    style={{ marginRight: 8 }} 
+                    style={{ marginRight: 6 }} 
                   />
-                  <Text style={[styles.sectionTitle, theme.typography.h3, { color: theme.colors.onSurfaceVariant }]}>{title}</Text>
+                  <Text
+                    style={[styles.sectionTitle, theme.typography.h4, { color: theme.colors.onSurfaceVariant, flexShrink: 1 }]}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                  >
+                    {title}
+                  </Text>
                 </View>
                 <AmountDisplay amount={total} size="sm" type={total >= 0 ? 'income' : 'expense'} />
               </View>
@@ -1174,36 +1194,31 @@ export default function TransactionsScreen() {
         month={selectedMonth}
       />
 
-      <Portal>
-        <Dialog visible={isBulkTagModalVisible} onDismiss={() => setIsBulkTagModalVisible(false)} style={{ backgroundColor: theme.colors.surface }}>
-          <Dialog.Title style={[theme.typography.h3, { color: theme.colors.onSurface }]}>Añadir Etiqueta Múltiple</Dialog.Title>
-          <Dialog.Content>
-            <Text style={[theme.typography.body, { color: theme.customColors.textSecondary, marginBottom: 16 }]}>
-              Selecciona la etiqueta que deseas asignar a los {selectedTransactionIds.size} gastos seleccionados:
-            </Text>
-            {tags.length === 0 ? (
-              <Text style={{ fontStyle: 'italic', color: theme.customColors.textSecondary }}>No hay etiquetas creadas aún.</Text>
-            ) : (
-              <ScrollView style={{ maxHeight: 200 }}>
-                {tags.map(tag => (
-                  <Button
-                    key={tag.id}
-                    mode="outlined"
-                    onPress={() => handleBulkAddTag(tag)}
-                    style={{ marginBottom: 8, borderColor: tag.color + '40' }}
-                    textColor={tag.color}
-                  >
-                    {tag.name}
-                  </Button>
-                ))}
-              </ScrollView>
-            )}
-          </Dialog.Content>
-          <Dialog.Actions>
-            <Button onPress={() => setIsBulkTagModalVisible(false)} textColor={theme.customColors.textSecondary}>Cancelar</Button>
-          </Dialog.Actions>
-        </Dialog>
-      </Portal>
+      <ZenBottomSheet
+        visible={isBulkTagModalVisible}
+        onClose={() => setIsBulkTagModalVisible(false)}
+        title="Añadir Etiqueta Múltiple"
+        subtitle={`Aplicar a ${selectedTransactionIds.size} movimiento(s)`}
+        icon="tag-multiple-outline"
+      >
+        {tags.length === 0 ? (
+          <Text style={{ fontStyle: 'italic', color: theme.customColors.textSecondary, paddingVertical: 12 }}>
+            No hay etiquetas creadas aún.
+          </Text>
+        ) : (
+          tags.map(tag => (
+            <Button
+              key={tag.id}
+              mode="outlined"
+              onPress={() => handleBulkAddTag(tag)}
+              style={{ marginBottom: 8, borderRadius: 12, borderColor: tag.color + '40' }}
+              textColor={tag.color}
+            >
+              #{tag.name}
+            </Button>
+          ))
+        )}
+      </ZenBottomSheet>
     </View>
   );
 }
@@ -1241,7 +1256,7 @@ const styles = StyleSheet.create({
   },
   listContent: {
     padding: 16,
-    paddingBottom: 150, // Margen extra para que el último item no quede tapado por la barra de totales
+    paddingBottom: 170, // Margen extra para que el último item quede libre sobre el footer y el FAB
     width: '100%',
     maxWidth: Platform.OS === 'web' ? 880 : '100%',
     alignSelf: 'center',

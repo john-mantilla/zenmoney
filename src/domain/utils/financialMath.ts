@@ -229,3 +229,27 @@ export function calculateChartScale(
     totalSections,
   };
 }
+
+/**
+ * Formatea una cadena numérica ingresada por el usuario con separadores de miles
+ * usando punto (ej: "1500000" -> "1.500.000"), preservando signo negativo opcional.
+ */
+export function formatThousandsInput(raw: string, allowNegative = false): string {
+  const isNeg = allowNegative && raw.trim().startsWith('-');
+  const digits = raw.replace(/[^0-9]/g, '');
+  if (!digits) return isNeg ? '-' : '';
+  const cleaned = digits.replace(/^0+(?=\d)/, '');
+  const formatted = cleaned.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return isNeg ? `-${formatted}` : formatted;
+}
+
+/**
+ * Convierte un monto formateado con separadores de miles ("1.500.000") a número.
+ */
+export function parseFormattedAmount(formatted: string): number {
+  const isNeg = formatted.trim().startsWith('-');
+  const digits = formatted.replace(/[^0-9]/g, '');
+  if (!digits) return NaN;
+  const num = parseInt(digits, 10);
+  return isNeg ? -num : num;
+}

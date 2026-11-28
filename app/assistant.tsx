@@ -7,7 +7,8 @@
  */
 
 import React, { useEffect, useState, useRef } from 'react';
-import { View, StyleSheet, ScrollView, KeyboardAvoidingView, Platform, FlatList } from 'react-native';
+import { View, StyleSheet, ScrollView, KeyboardAvoidingView, Platform, FlatList, Modal, Pressable } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import { AppAlert } from '@/src/presentation/services/AppAlert';
 import { Text, TextInput, Button, Card, Avatar, ActivityIndicator, IconButton } from 'react-native-paper';
 import { useAppTheme } from '@/src/presentation/theme';
@@ -28,10 +29,16 @@ import { Transaction } from '@/src/domain/entities/Transaction';
 import { BudgetProgress } from '@/src/domain/entities/Budget';
 import { Challenge } from '@/src/domain/entities/Challenge';
 import { HybridChallengeRepository } from '@/src/data/repositories/HybridChallengeRepository';
+import { getLocalDateString } from '@/src/domain/utils/dateUtils';
 import { AnomalyDetectorService } from '@/src/infrastructure/services/AnomalyDetectorService';
 import { useAccountPreferenceStore } from '@/src/infrastructure/state/accountPreferenceStore';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ParsedStatement, ReconciliationMatch, ReconciliationResult, StatementRow } from '@/src/domain/entities/Reconciliation';
+import { ReconcileAccountStatement } from '@/src/domain/usecases/ReconcileAccountStatement';
+import { StatementParserService } from '@/src/infrastructure/services/StatementParserService';
+import { pickStatementFile } from '@/src/infrastructure/services/StatementFileReader';
+import { ReconciliationReportCard } from '@/src/presentation/components/ReconciliationReportCard';
 
 const HISTORY_WINDOW = 20; // turnos recientes que se mandan a Gemini como memoria
 
@@ -61,6 +68,7 @@ interface Message {
   text: string;
   suggestedActions?: string[];
   pendingAction?: MessagePendingAction;
+  reconciliationResult?: ReconciliationResult;
   createdAt: Date;
 }
 
@@ -74,6 +82,10 @@ export default function AssistantScreen() {
   const [inputText, setInputText] = useState('');
   const [isTyping, setIsTyping] = useState(false);
   const [financialContext, setFinancialContext] = useState<FinancialContext | null>(null);
+  const [pendingStatement, setPendingStatement] = useState<ParsedStatement | null>(null);
+  const [showAccountPicker, setShowAccountPicker] = useState(false);
+  const [toleranceInput, setToleranceInput] = useState('5000');
+  const [isReconciling, setIsReconciling] = useState(false);
 
   const flatListRef = useRef<FlatList>(null);
   
@@ -367,7 +379,18 @@ export default function AssistantScreen() {
       try {
         const payload = action.payload;
         const challengeRepo = new HybridChallengeRepository();
-        const todayStr = new Date().toISOString().split('T')[0];
+        const todayStr = getLocalDateString();
+        const start = new Date(`${todayStr}T12:00:00`);
+        const days = Array.from({ length: 7 }, (_, i) => {
+          const d = new Date(start);
+          d.setDate(d.getDate() + i);
+          return {
+            dayNumber: i + 1,
+            date: getLocalDateString(d),
+            isCompleted: false,
+            isToday: i === 0,
+          };
+        });
 
         const newChallenge: Challenge = {
           id: `challenge-ai-${Date.now()}`,
@@ -376,15 +399,10 @@ export default function AssistantScreen() {
           description: payload.description || 'Mantén tu disciplina durante los próximos 7 días.',
           icon: payload.icon || 'trophy',
           targetDays: 7,
-          completedDays: 1,
-          days: Array.from({ length: 7 }, (_, i) => ({
-            dayNumber: i + 1,
-            date: new Date(Date.now() + (i - 6) * 86400000).toISOString().split('T')[0],
-            isCompleted: i === 6,
-            isToday: i === 6,
-          })),
+          completedDays: 0,
+          days,
           startDate: todayStr,
-          endDate: new Date(Date.now() + 6 * 86400000).toISOString().split('T')[0],
+          endDate: days[6].date,
           status: 'active',
           rewardBadgeTitle: payload.rewardBadgeTitle || '🏆 Héroe Financiero',
         };
@@ -511,6 +529,160 @@ export default function AssistantScreen() {
         description: payload.description || '',
       }
     });
+  };
+
+  const handlePickStatement = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    try {
+      const picked = await pickStatementFile();
+      if (!picked) return;
+
+      const parser = new StatementParserService();
+      const parsed = parser.parse(picked.data, picked.name);
+
+      if (parsed.rows.length === 0) {
+        AppAlert.alert(
+          'Extracto sin movimientos',
+          'No se encontraron transacciones aprobadas con fecha y monto válidos en este archivo.'
+        );
+        return;
+      }
+
+      if (!financialContext) {
+        await gatherFinancialContext();
+      }
+
+      setPendingStatement(parsed);
+      setShowAccountPicker(true);
+    } catch (err) {
+      AppAlert.alert(
+        'No se pudo leer el archivo',
+        err instanceof Error ? err.message : 'Verifica que sea un CSV, XLS o XLSX válido.'
+      );
+    }
+  };
+
+  const handleRunReconciliation = async (account: Account) => {
+    if (!pendingStatement) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    setIsReconciling(true);
+    setShowAccountPicker(false);
+
+    const userMsg: Message = {
+      id: Date.now().toString(),
+      sender: 'user',
+      text: `📎 Conciliar extracto "${pendingStatement.metadata.fileName}" con la cuenta **${account.name}** (${pendingStatement.rows.length} movimientos).`,
+      createdAt: new Date(),
+    };
+    setMessages(prev => [...prev, userMsg]);
+    setIsTyping(true);
+    setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 100);
+
+    try {
+      const parsedTolerance = Math.max(0, Number(toleranceInput.replace(/[^0-9]/g, '')) || 5000);
+
+      // Consultar todas las transacciones de la cuenta en el rango del extracto (±3 días)
+      const periodStart = pendingStatement.metadata.periodStart;
+      const periodEnd = pendingStatement.metadata.periodEnd;
+      let startDate = periodStart;
+      let endDate = periodEnd;
+      if (periodStart && periodEnd) {
+        const s = new Date(`${periodStart}T00:00:00Z`);
+        s.setUTCDate(s.getUTCDate() - 3);
+        const e = new Date(`${periodEnd}T00:00:00Z`);
+        e.setUTCDate(e.getUTCDate() + 3);
+        startDate = s.toISOString().split('T')[0];
+        endDate = e.toISOString().split('T')[0];
+      }
+
+      const accountTxs = await transactionRepo.getAll({
+        accountId: account.id,
+        startDate,
+        endDate,
+      });
+
+      const reconciler = new ReconcileAccountStatement();
+      const result = reconciler.execute(account, pendingStatement, accountTxs, {
+        amountTolerance: parsedTolerance,
+        dateWindowDays: 2,
+      });
+
+      const summaryLines = [
+        `📊 **Resultado de conciliación para ${account.name}**:`,
+        result.firstDivergenceDate
+          ? `• Detecté **${result.missingInZenMoney.length} movimiento(s)** del extracto que no aparecen en ZenMoney (tolerancia ≤ $${parsedTolerance.toLocaleString('es-CO')}).\n• El primer día sin registrar es el **${result.firstDivergenceDate}**.`
+          : `• ¡Todo al día! Todos los movimientos del extracto coinciden con tus registros (exactos o dentro de $${parsedTolerance.toLocaleString('es-CO')}).`,
+      ];
+
+      const aiMsg: Message = {
+        id: (Date.now() + 1).toString(),
+        sender: 'ai',
+        text: summaryLines.join('\n'),
+        reconciliationResult: result,
+        createdAt: new Date(),
+      };
+      setMessages(prev => [...prev, aiMsg]);
+      setPendingStatement(null);
+      setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 150);
+    } catch (err) {
+      AppAlert.alert(
+        'Error al conciliar',
+        err instanceof Error ? err.message : 'Ocurrió un error procesando la conciliación.'
+      );
+    } finally {
+      setIsTyping(false);
+      setIsReconciling(false);
+    }
+  };
+
+  const buildTransactionFromStatementRow = (accountId: string, row: StatementRow) => {
+    const categories = financialContext?.categories || [];
+    const defaultCategoryId =
+      (row.rawCategory
+        ? categories.find(c =>
+            c.name.toLowerCase().includes(row.rawCategory!.toLowerCase())
+          )?.id
+        : undefined) ??
+      (row.type === 'income'
+        ? categories.find(c => {
+            const n = c.name.toLowerCase();
+            return n.includes('ingreso') || n.includes('salario') || n.includes('abono');
+          })?.id
+        : undefined) ??
+      categories[0]?.id;
+
+    return {
+      accountId,
+      categoryId: defaultCategoryId,
+      type: row.type,
+      amount: row.amount,
+      currency: 'COP',
+      description: row.description,
+      merchantName: row.description,
+      transactionDate: row.date,
+      status: 'confirmed' as const,
+      inputMethod: 'nlq' as const,
+      isPrivate: false,
+    };
+  };
+
+  const handleRegisterMissingRow = async (accountId: string, row: StatementRow) => {
+    await transactionRepo.create(buildTransactionFromStatementRow(accountId, row));
+    await gatherFinancialContext();
+  };
+
+  const handleRegisterAllMissingRows = async (accountId: string, rows: StatementRow[]) => {
+    for (const row of rows) {
+      await transactionRepo.create(buildTransactionFromStatementRow(accountId, row));
+    }
+    await gatherFinancialContext();
+  };
+
+  const handleAdjustApproximateMatch = async (match: ReconciliationMatch) => {
+    await transactionRepo.update(match.transaction.id, {
+      amount: match.statementRow.amount,
+    });
+    await gatherFinancialContext();
   };
 
   const handleActionClick = (actionText: string) => {
@@ -770,6 +942,20 @@ export default function AssistantScreen() {
                 </Card>
               )}
 
+              {/* Tarjeta de Conciliación de Extracto */}
+              {isAi && item.reconciliationResult && (
+                <ReconciliationReportCard
+                  result={item.reconciliationResult}
+                  onRegisterMissing={row =>
+                    handleRegisterMissingRow(item.reconciliationResult!.accountId, row)
+                  }
+                  onRegisterAllMissing={rows =>
+                    handleRegisterAllMissingRows(item.reconciliationResult!.accountId, rows)
+                  }
+                  onAdjustApproximate={handleAdjustApproximateMatch}
+                />
+              )}
+
               {/* Tarjetas Visuales de Acción Rápida (Action Chips Limpios) */}
               {isAi && item.suggestedActions && item.suggestedActions.length > 0 && (
                 <View style={styles.suggestionsContainer}>
@@ -850,6 +1036,14 @@ export default function AssistantScreen() {
           paddingBottom: Math.max(insets.bottom, 10)
         }
       ]}>
+        <IconButton
+          icon="file-delimited-outline"
+          iconColor={theme.colors.primary}
+          size={24}
+          disabled={isTyping || isReconciling}
+          onPress={handlePickStatement}
+          accessibilityLabel="Adjuntar extracto CSV o Excel para conciliar"
+        />
         <TextInput
           placeholder="Pregúntale a ZenMoney..."
           value={inputText}
@@ -868,6 +1062,118 @@ export default function AssistantScreen() {
           onPress={() => handleSendMessage(inputText)}
         />
       </View>
+
+      {/* Modal Selector de Cuenta y Tolerancia para Conciliación */}
+      <Modal
+        visible={showAccountPicker}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowAccountPicker(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View
+            style={[
+              styles.modalSheet,
+              {
+                backgroundColor: theme.colors.surface,
+                borderColor: theme.colors.outline,
+                paddingBottom: Math.max(insets.bottom, 16),
+              },
+            ]}
+          >
+            <View style={styles.modalHeader}>
+              <Text style={[theme.typography.h3, { color: theme.colors.onSurface }]}>
+                Conciliar Extracto
+              </Text>
+              <IconButton
+                icon="close"
+                size={22}
+                onPress={() => setShowAccountPicker(false)}
+              />
+            </View>
+
+            {pendingStatement && (
+              <Text
+                style={[
+                  theme.typography.bodySmall,
+                  { color: theme.customColors.textSecondary, marginBottom: 12 },
+                ]}
+              >
+                Archivo: {pendingStatement.metadata.fileName} ({pendingStatement.rows.length}{' '}
+                movimientos aprobados
+                {pendingStatement.metadata.cardName
+                  ? ` · ${pendingStatement.metadata.cardName}`
+                  : ''}
+                )
+              </Text>
+            )}
+
+            <Text
+              style={[
+                theme.typography.caption,
+                { color: theme.customColors.textSecondary, marginBottom: 4 },
+              ]}
+            >
+              Tolerancia máxima de diferencia por movimiento (COP):
+            </Text>
+            <TextInput
+              value={toleranceInput}
+              onChangeText={setToleranceInput}
+              keyboardType="numeric"
+              mode="outlined"
+              dense
+              style={{ marginBottom: 14, backgroundColor: theme.colors.background }}
+            />
+
+            <Text
+              style={[
+                theme.typography.bodySmall,
+                { fontWeight: '700', color: theme.colors.onSurface, marginBottom: 8 },
+              ]}
+            >
+              Selecciona la cuenta a conciliar:
+            </Text>
+
+            <ScrollView style={{ maxHeight: 260 }}>
+              {(financialContext?.accounts || []).map(acc => (
+                <Pressable
+                  key={acc.id}
+                  onPress={() => handleRunReconciliation(acc)}
+                  style={[
+                    styles.accountOption,
+                    {
+                      borderColor: theme.colors.outline,
+                      backgroundColor: theme.colors.background,
+                    },
+                  ]}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text
+                      style={[
+                        theme.typography.body,
+                        { fontWeight: '700', color: theme.colors.onSurface },
+                      ]}
+                    >
+                      {acc.name}
+                    </Text>
+                    <Text
+                      style={[
+                        theme.typography.caption,
+                        { color: theme.customColors.textSecondary },
+                      ]}
+                    >
+                      {acc.type === 'credit_card' ? 'Tarjeta de crédito' : 'Cuenta'}
+                    </Text>
+                  </View>
+                  <Text style={[theme.typography.amountSmall, { color: theme.colors.primary }]}>
+                    $ {Math.round(Number(acc.currentBalance ?? acc.initialBalance ?? 0)).toLocaleString('es-CO')}
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
@@ -985,5 +1291,33 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     marginVertical: 3,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'flex-end',
+  },
+  modalSheet: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    borderTopWidth: 1,
+    paddingHorizontal: 18,
+    paddingTop: 14,
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  accountOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginBottom: 8,
+    minHeight: 52,
   },
 });

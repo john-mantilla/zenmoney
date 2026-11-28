@@ -137,7 +137,8 @@ export default function LoginScreen() {
             onPress={handleLogin}
             loading={isLoading}
             disabled={isLoading || !email || !password}
-            style={[styles.button, { backgroundColor: theme.colors.primary }]}
+            buttonColor={theme.colors.primary}
+            style={styles.button}
             labelStyle={theme.typography.button}
           >
             Iniciar Sesión

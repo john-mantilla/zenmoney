@@ -64,4 +64,49 @@ describe('Evaluate7DayChallenge', () => {
     expect(challenge.status).toBe('completed');
   });
 
+  it('evalúa dinámicamente un desafío personalizado creado por el asistente', () => {
+    const customChallenge = {
+      id: 'challenge-ai-1',
+      type: 'streak_7_days' as const,
+      title: 'Reto sin café afuera',
+      description: 'Prepara café en casa por 7 días.',
+      icon: 'coffee',
+      targetDays: 7,
+      completedDays: 0,
+      days: [],
+      startDate: '2026-07-23',
+      endDate: '2026-07-29',
+      status: 'active' as const,
+      rewardBadgeTitle: '☕ Maestro del Ahorro',
+    };
+
+    const txs: Transaction[] = [
+      createMockTx('2026-07-23'),
+      createMockTx('2026-07-24'),
+      createMockTx('2026-07-26'),
+    ];
+
+    const updated = Evaluate7DayChallenge.evaluateChallenge(
+      customChallenge,
+      txs,
+      '2026-07-26',
+      'user-1'
+    );
+
+    expect(updated.completedDays).toBe(3);
+    expect(updated.status).toBe('active');
+    expect(updated.days[0].isCompleted).toBe(true);
+    expect(updated.days[2].isCompleted).toBe(false);
+    expect(updated.days[3].isToday).toBe(true);
+    expect(updated.days[3].isCompleted).toBe(true);
+
+    const expired = Evaluate7DayChallenge.evaluateChallenge(
+      customChallenge,
+      txs,
+      '2026-07-30',
+      'user-1'
+    );
+    expect(expired.status).toBe('failed');
+  });
+
 });

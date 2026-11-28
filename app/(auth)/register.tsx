@@ -114,7 +114,8 @@ export default function RegisterScreen() {
             onPress={handleRegister}
             loading={isLoading}
             disabled={isLoading || !isFormValid}
-            style={[styles.button, { backgroundColor: theme.colors.primary }]}
+            buttonColor={theme.colors.primary}
+            style={styles.button}
             labelStyle={theme.typography.button}
           >
             Crear cuenta

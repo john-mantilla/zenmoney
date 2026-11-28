@@ -30,7 +30,7 @@ export const SmartBudgetSuggestionCard: React.FC<SmartBudgetSuggestionCardProps>
   };
 
   return (
-    <Surface style={[styles.card, { backgroundColor: theme.colors.primaryContainer + '30', borderColor: theme.colors.primary + '50' }]}>
+    <Surface elevation={0} style={[styles.card, { backgroundColor: theme.colors.primaryContainer + '30', borderColor: theme.colors.primary + '50' }]}>
       <View style={styles.rowHeader}>
         <View style={[styles.iconCircle, { backgroundColor: theme.colors.primary + '20' }]}>
           <MaterialCommunityIcons name="robot-outline" size={20} color={theme.colors.primary} />

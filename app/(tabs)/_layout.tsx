@@ -122,6 +122,13 @@ export default function TabLayout() {
         name="settings"
         options={{
           title: 'Ajustes',
+          headerRight: () => (
+            Platform.OS === 'web' ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <WebDownloadApkButton />
+              </View>
+            ) : null
+          ),
           tabBarLabel: renderTabBarLabel('Ajustes'),
           tabBarIcon: ({ color, size }) => (
             <MaterialCommunityIcons name="cog" size={size} color={color} />

@@ -92,7 +92,7 @@ export const CreateCategoryModal: React.FC<CreateCategoryModalProps> = ({
   };
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" transparent statusBarTranslucent onRequestClose={onClose}>
       <TouchableWithoutFeedback onPress={onClose}>
         <View style={styles.backdrop}>
           <TouchableWithoutFeedback onPress={(e) => e.stopPropagation()}>
@@ -198,26 +198,29 @@ export const CreateCategoryModal: React.FC<CreateCategoryModalProps> = ({
                 </View>
 
                 {parentCategory && !editingCategory && (
-                  <Surface style={[styles.parentBadge, { backgroundColor: theme.colors.surfaceVariant + '60' }]}>
-                    <MaterialCommunityIcons name="folder-outline" size={18} color={theme.colors.primary} style={{ marginRight: 6 }} />
-                    <Text style={[theme.typography.caption, { color: theme.colors.onSurface }]}>
+                  <View style={[styles.parentBadge, { backgroundColor: theme.colors.surfaceVariant, borderWidth: 1, borderColor: theme.colors.outline + '25' }]}>
+                    <MaterialCommunityIcons name="folder-outline" size={18} color={theme.colors.primary} style={{ marginRight: 8 }} />
+                    <Text style={[theme.typography.caption, { color: theme.colors.onSurface, flex: 1 }]}>
                       Se creará como subcategoría dentro de <Text style={{ fontWeight: '700' }}>{parentCategory.name}</Text>
                     </Text>
-                  </Surface>
+                  </View>
                 )}
+              </ScrollView>
 
-                {/* Botón de Guardar */}
+              {/* Footer fijo */}
+              <View style={{ borderTopWidth: 1, borderTopColor: theme.colors.outline + '15', paddingTop: 12, marginTop: 4 }}>
                 <Button
                   mode="contained"
                   onPress={handleSave}
                   loading={isSaving}
                   disabled={isSaving || !categoryName.trim()}
-                  style={[styles.saveBtn, { backgroundColor: theme.colors.primary }]}
+                  buttonColor={theme.colors.primary}
+                  style={styles.saveBtn}
                   contentStyle={{ paddingVertical: 6 }}
                 >
                   Guardar
                 </Button>
-              </ScrollView>
+              </View>
             </Surface>
           </TouchableWithoutFeedback>
         </View>
@@ -235,9 +238,10 @@ const styles = StyleSheet.create({
     padding: Platform.OS === 'web' ? 20 : 0,
   },
   modalCard: {
-    borderRadius: 24,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
+    borderBottomLeftRadius: Platform.OS === 'web' ? 24 : 0,
+    borderBottomRightRadius: Platform.OS === 'web' ? 24 : 0,
     width: '100%',
     maxWidth: Platform.OS === 'web' ? 620 : '100%',
     maxHeight: Platform.OS === 'web' ? ('85vh' as any) : '90%',

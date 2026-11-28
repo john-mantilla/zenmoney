@@ -33,6 +33,7 @@ import { HybridCategoryRepository } from '@/src/data/repositories/HybridCategory
 import { AnomalyDetectorService, SmartAlert } from '@/src/infrastructure/services/AnomalyDetectorService';
 import { SupabaseUserProfileRepository } from '@/src/data/repositories/SupabaseUserProfileRepository';
 import { FinancialHealthModal } from '@/src/presentation/components/FinancialHealthModal';
+import { ZenBottomSheet } from '@/src/presentation/components/ZenBottomSheet';
 import { SyncService } from '@/src/infrastructure/services/SyncService';
 import { isOnlineFast } from '@/src/infrastructure/utils/network';
 import { useHabitStore } from '@/src/infrastructure/state/habitStore';
@@ -314,7 +315,13 @@ export default function DashboardScreen() {
         const activeCustom = customChallenges.find((c) => c.status === 'active');
 
         if (activeCustom) {
-          setChallenge(activeCustom);
+          const evaluatedCustom = Evaluate7DayChallenge.evaluateChallenge(
+            activeCustom,
+            ownTx,
+            todayStr,
+            userProfile.id
+          );
+          setChallenge(evaluatedCustom);
         } else {
           const challengeData = Evaluate7DayChallenge.execute(ownTx, todayStr, userProfile.id);
           setChallenge(challengeData);
@@ -609,7 +616,6 @@ export default function DashboardScreen() {
                         useHabitStore.getState().addHabit(alert.habitData as any);
                         await AnomalyDetectorService.dismissAlert(alert.id);
                         setSmartAlerts((prev) => prev.filter((a) => a.id !== alert.id));
-                        onRefresh();
                       }}
                       style={{ borderRadius: 10 }}
                     >
@@ -1024,7 +1030,7 @@ export default function DashboardScreen() {
                   categoryColor={cat.color}
                   accountName={accName}
                   authorInitials={tx.createdByUserId !== currentUserId ? familyMembers[tx.createdByUserId] : null}
-                  onPress={() => {}}
+                  onPress={() => router.push({ pathname: '/transaction/new', params: { id: tx.id } })}
                 />
               );
             })}
@@ -1041,88 +1047,26 @@ export default function DashboardScreen() {
         onPress={() => router.push('/transaction/new')}
       />
 
-      {/* ─── MODAL ACCIONES RÁPIDAS DE CUENTA ────────────────────────────── */}
-      <Portal>
-        <Dialog
-          visible={!!selectedAccountForAction}
-          onDismiss={() => setSelectedAccountForAction(null)}
-          style={{
-            borderRadius: 20,
-            maxWidth: Platform.OS === 'web' ? 560 : '100%',
-            width: '100%',
-            alignSelf: 'center',
-          }}
-        >
-          <Dialog.Title style={{ fontWeight: 'bold' }}>
-            {selectedAccountForAction?.name}
-          </Dialog.Title>
-          <Dialog.Content>
-            {selectedAccountForAction && (
-              <View style={{ gap: 12 }}>
-                {accountStats.startDateStr && (
-                  <Text style={[theme.typography.caption, { color: theme.customColors.textSecondary }]}>
-                    📅 Activa desde: {accountStats.startDateStr}
-                  </Text>
-                )}
-
-                <View>
-                  <Text style={[theme.typography.caption, { color: theme.customColors.textSecondary, marginBottom: 2 }]}>
-                    Saldo actual registrado:
-                  </Text>
-                  <AmountDisplay
-                    amount={selectedAccountForAction.currentBalance ?? selectedAccountForAction.initialBalance}
-                    currency={selectedAccountForAction.currency || 'COP'}
-                    size="md"
-                    type={
-                      ['credit_card', 'loan', 'mortgage'].includes(selectedAccountForAction.type)
-                        ? 'expense'
-                        : 'neutral'
-                    }
-                  />
-                </View>
-
-                {/* Resumen Histórico de Ingresos y Egresos de Todos los Tiempos */}
-                {accountStats.isLoading ? (
-                  <ActivityIndicator size="small" color={theme.colors.primary} style={{ marginVertical: 8 }} />
-                ) : (
-                  <Surface style={{ padding: 12, borderRadius: 12, backgroundColor: theme.colors.surfaceVariant, gap: 8 }}>
-                    <Text style={[theme.typography.caption, { fontWeight: '700', color: theme.colors.onSurface }]}>
-                      Histórico acumulado (Todos los tiempos):
-                    </Text>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <Text style={[theme.typography.bodySmall, { color: theme.colors.onSurface }]}>
-                        🟢 Total Ingresos:
-                      </Text>
-                      <AmountDisplay amount={accountStats.totalIncome} currency={selectedAccountForAction.currency || 'COP'} size="sm" type="income" />
-                    </View>
-                    <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <Text style={[theme.typography.bodySmall, { color: theme.colors.onSurface }]}>
-                        🔴 Total Gastos:
-                      </Text>
-                      <AmountDisplay amount={accountStats.totalExpenses} currency={selectedAccountForAction.currency || 'COP'} size="sm" type="expense" />
-                    </View>
-                  </Surface>
-                )}
-
-                {selectedAccountForAction.type === 'credit_card' && selectedAccountForAction.closingDay && (
-                  <Text style={[theme.typography.caption, { color: theme.colors.primary }]}>
-                    💳 Día de corte asignado: {selectedAccountForAction.closingDay}
-                  </Text>
-                )}
-
-                {selectedAccountForAction.isPrivate && (
-                  <Text style={[theme.typography.caption, { color: theme.customColors.textSecondary }]}>
-                    🙈 Esta cuenta está marcada como privada.
-                  </Text>
-                )}
-              </View>
-            )}
-          </Dialog.Content>
-          <Dialog.Actions style={{ flexDirection: 'column', gap: 8, paddingHorizontal: 16, paddingBottom: 16 }}>
+      {/* ─── BOTTOM SHEET ACCIONES RÁPIDAS DE CUENTA ─────────────────────── */}
+      <ZenBottomSheet
+        visible={!!selectedAccountForAction}
+        onClose={() => setSelectedAccountForAction(null)}
+        title={selectedAccountForAction?.name || 'Cuenta'}
+        subtitle={
+          selectedAccountForAction?.type === 'credit_card' && selectedAccountForAction?.closingDay
+            ? `Día de corte: ${selectedAccountForAction.closingDay}`
+            : accountStats.startDateStr
+            ? `Activa desde: ${accountStats.startDateStr}`
+            : 'Resumen de cuenta'
+        }
+        icon="wallet-outline"
+        footer={
+          <View style={{ gap: 8 }}>
             <Button
               mode="contained"
+              buttonColor={theme.colors.primary}
               icon="format-list-bulleted"
-              style={{ width: '100%' }}
+              style={{ borderRadius: 14 }}
               onPress={() => {
                 const accId = selectedAccountForAction?.id;
                 setSelectedAccountForAction(null);
@@ -1136,7 +1080,7 @@ export default function DashboardScreen() {
             <Button
               mode="outlined"
               icon="plus-circle-outline"
-              style={{ width: '100%' }}
+              style={{ borderRadius: 12, borderColor: theme.colors.outline + '40' }}
               onPress={() => {
                 const accId = selectedAccountForAction?.id;
                 setSelectedAccountForAction(null);
@@ -1147,25 +1091,66 @@ export default function DashboardScreen() {
             >
               Registrar Gasto con esta Cuenta
             </Button>
-            <Button
-              onPress={() => setSelectedAccountForAction(null)}
-              textColor={theme.customColors.textSecondary}
-              style={{ marginTop: 4 }}
-            >
-              Cerrar
-            </Button>
-          </Dialog.Actions>
-        </Dialog>
+          </View>
+        }
+      >
+        {selectedAccountForAction && (
+          <View style={{ gap: 12 }}>
+            <View>
+              <Text style={[theme.typography.caption, { color: theme.customColors.textSecondary, marginBottom: 2 }]}>
+                Saldo actual registrado:
+              </Text>
+              <AmountDisplay
+                amount={selectedAccountForAction.currentBalance ?? selectedAccountForAction.initialBalance}
+                currency={selectedAccountForAction.currency || 'COP'}
+                size="md"
+                type={
+                  ['credit_card', 'loan', 'mortgage'].includes(selectedAccountForAction.type)
+                    ? 'expense'
+                    : 'neutral'
+                }
+              />
+            </View>
 
-        {/* Modal de Salud Financiera & Framework de Metodologías (50/30/20, 70/20/10, FIRE) */}
-        <FinancialHealthModal
-          visible={healthModalVisible}
-          onDismiss={() => setHealthModalVisible(false)}
-          transactions={monthTransactions}
-          categories={categories}
-          accounts={allAccounts}
-        />
-      </Portal>
+            {accountStats.isLoading ? (
+              <ActivityIndicator size="small" color={theme.colors.primary} style={{ marginVertical: 8 }} />
+            ) : (
+              <View style={{ padding: 12, borderRadius: 12, backgroundColor: theme.colors.surfaceVariant, borderWidth: 1, borderColor: theme.colors.outline + '20', gap: 8 }}>
+                <Text style={[theme.typography.caption, { fontWeight: '700', color: theme.colors.onSurface }]}>
+                  Histórico acumulado (Todos los tiempos):
+                </Text>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={[theme.typography.bodySmall, { color: theme.colors.onSurface }]}>
+                    🟢 Total Ingresos:
+                  </Text>
+                  <AmountDisplay amount={accountStats.totalIncome} currency={selectedAccountForAction.currency || 'COP'} size="sm" type="income" />
+                </View>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Text style={[theme.typography.bodySmall, { color: theme.colors.onSurface }]}>
+                    🔴 Total Gastos:
+                  </Text>
+                  <AmountDisplay amount={accountStats.totalExpenses} currency={selectedAccountForAction.currency || 'COP'} size="sm" type="expense" />
+                </View>
+              </View>
+            )}
+
+            {selectedAccountForAction.isPrivate && (
+              <Text style={[theme.typography.caption, { color: theme.customColors.textSecondary }]}>
+                🙈 Esta cuenta está marcada como privada.
+              </Text>
+            )}
+          </View>
+        )}
+      </ZenBottomSheet>
+
+      {/* Modal de Salud Financiera & Framework de Metodologías (50/30/20, 70/20/10, FIRE) */}
+      <FinancialHealthModal
+        visible={healthModalVisible}
+        onDismiss={() => setHealthModalVisible(false)}
+        transactions={monthTransactions}
+        categories={categories}
+        accounts={allAccounts}
+      />
 
       <Snackbar
         visible={toastVisible}
@@ -1231,7 +1216,7 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: 16,
-    paddingBottom: 115,
+    paddingBottom: 130,
     width: '100%',
     maxWidth: Platform.OS === 'web' ? 960 : '100%',
     alignSelf: 'center',

@@ -7,16 +7,18 @@
  * la memoria.
  */
 
+import { getLocalDateString } from '../utils/dateUtils';
+
 export class CalculateRegistrationStreak {
   /**
    * @param transactionDates - Fechas (YYYY-MM-DD) de las transacciones confirmadas del usuario
    * @param todayStr - Fecha de hoy (YYYY-MM-DD)
    * @returns número de días consecutivos con al menos un registro, contando hacia atrás desde hoy
    */
-  execute(transactionDates: string[], todayStr: string): number {
+  execute(transactionDates: string[], todayStr: string = getLocalDateString()): number {
     const datesWithActivity = new Set(transactionDates);
 
-    const cursor = new Date(todayStr + 'T00:00:00');
+    const cursor = new Date(`${todayStr}T12:00:00`);
     // Si hoy todavía no hay nada registrado, no rompemos la racha de una vez —
     // el día no ha terminado — simplemente empezamos a contar desde ayer.
     if (!datesWithActivity.has(todayStr)) {
@@ -24,7 +26,7 @@ export class CalculateRegistrationStreak {
     }
 
     let streak = 0;
-    while (datesWithActivity.has(cursor.toISOString().split('T')[0])) {
+    while (datesWithActivity.has(getLocalDateString(cursor))) {
       streak++;
       cursor.setDate(cursor.getDate() - 1);
     }

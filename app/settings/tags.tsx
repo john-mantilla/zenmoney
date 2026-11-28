@@ -14,6 +14,7 @@ import { HybridTagRepository } from '@/src/data/repositories/HybridTagRepository
 import { Tag } from '@/src/domain/entities/Tag';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ZenBottomSheet } from '@/src/presentation/components/ZenBottomSheet';
 
 const COLOR_PALETTE = [
   '#2196F3', // Azul
@@ -237,79 +238,80 @@ export default function SettingsTagsScreen() {
         </ScrollView>
       )}
 
-      {/* Modal para Crear / Editar Etiqueta */}
-      <Portal>
-        <Dialog
-          visible={isDialogVisible}
-          onDismiss={() => !savingTag && setIsDialogVisible(false)}
-          style={{ backgroundColor: theme.colors.surface }}
-        >
-          <Dialog.Title style={[theme.typography.h3, { color: theme.colors.onSurface }]}>
-            {editingTag ? 'Editar Etiqueta' : 'Nueva Etiqueta'}
-          </Dialog.Title>
-          <Dialog.Content>
-            {errorMsg && (
-              <Text style={{ color: theme.colors.error, marginBottom: 8, fontSize: 13, fontWeight: '600' }}>
-                {errorMsg}
-              </Text>
-            )}
-
-            <TextInput
-              label="Nombre de la etiqueta"
-              value={tagName}
-              onChangeText={setTagName}
-              mode="outlined"
-              placeholder="Ej. Trabajo, Sin conciliar, Vacaciones"
-              autoFocus
-              maxLength={30}
-              disabled={savingTag}
-              style={{ marginBottom: 16 }}
-            />
-
-            <Text style={[theme.typography.caption, { color: theme.customColors.textSecondary, marginBottom: 8, fontWeight: '600' }]}>
-              Color identificador
-            </Text>
-
-            <View style={styles.paletteContainer}>
-              {COLOR_PALETTE.map(c => {
-                const isSelected = tagColor === c;
-                return (
-                  <TouchableOpacity
-                    key={c}
-                    onPress={() => setTagColor(c)}
-                    style={[
-                      styles.colorDot,
-                      { backgroundColor: c },
-                      isSelected && { borderColor: theme.colors.onSurface, borderWidth: 3 },
-                    ]}
-                  >
-                    {isSelected && (
-                      <MaterialCommunityIcons name="check" size={14} color="#FFF" />
-                    )}
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </Dialog.Content>
-          <Dialog.Actions>
+      {/* Bottom Sheet para Crear / Editar Etiqueta */}
+      <ZenBottomSheet
+        visible={isDialogVisible}
+        onClose={() => !savingTag && setIsDialogVisible(false)}
+        title={editingTag ? 'Editar Etiqueta' : 'Nueva Etiqueta'}
+        subtitle="Organiza tus gastos con etiquetas de color"
+        icon="tag-outline"
+        footer={
+          <View style={{ flexDirection: 'row', gap: 10 }}>
             <Button
+              mode="outlined"
               onPress={() => setIsDialogVisible(false)}
               disabled={savingTag}
               textColor={theme.customColors.textSecondary}
+              style={{ borderRadius: 12, borderColor: theme.colors.outline + '40' }}
             >
               Cancelar
             </Button>
             <Button
+              mode="contained"
+              buttonColor={theme.colors.primary}
               onPress={handleSaveTag}
               loading={savingTag}
               disabled={!tagName.trim() || savingTag}
-              textColor={theme.colors.primary}
+              style={{ borderRadius: 14, flex: 1 }}
             >
               {editingTag ? 'Actualizar' : 'Guardar'}
             </Button>
-          </Dialog.Actions>
-        </Dialog>
-      </Portal>
+          </View>
+        }
+      >
+        {errorMsg && (
+          <Text style={{ color: theme.colors.error, marginBottom: 8, fontSize: 13, fontWeight: '600' }}>
+            {errorMsg}
+          </Text>
+        )}
+
+        <TextInput
+          label="Nombre de la etiqueta"
+          value={tagName}
+          onChangeText={setTagName}
+          mode="outlined"
+          placeholder="Ej. Trabajo, Sin conciliar, Vacaciones"
+          autoFocus
+          maxLength={30}
+          disabled={savingTag}
+          style={{ marginBottom: 16 }}
+        />
+
+        <Text style={[theme.typography.caption, { color: theme.customColors.textSecondary, marginBottom: 8, fontWeight: '600' }]}>
+          Color identificador
+        </Text>
+
+        <View style={styles.paletteContainer}>
+          {COLOR_PALETTE.map(c => {
+            const isSelected = tagColor === c;
+            return (
+              <TouchableOpacity
+                key={c}
+                onPress={() => setTagColor(c)}
+                style={[
+                  styles.colorDot,
+                  { backgroundColor: c },
+                  isSelected && { borderColor: theme.colors.onSurface, borderWidth: 3 },
+                ]}
+              >
+                {isSelected && (
+                  <MaterialCommunityIcons name="check" size={14} color="#FFF" />
+                )}
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </ZenBottomSheet>
     </View>
   );
 }
