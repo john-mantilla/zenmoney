@@ -725,8 +725,15 @@ export default function NewTransactionScreen() {
 
     if (savedTx.categoryId) {
       try {
-        const monthBudgets = await budgetRepo.getByMonth(year, month + 1);
-        const budget = monthBudgets.find(b => b.categoryId === savedTx.categoryId);
+        const { ResolveEffectiveBudget } = require('@/src/domain/usecases/ResolveEffectiveBudget');
+        const { userProfile } = require('@/src/infrastructure/auth/authStore').useAuthStore.getState();
+        const currentUserId = userProfile?.id;
+        const allBudgets = await budgetRepo.getAll(true);
+        const privacyBudgets = allBudgets.filter(
+          (b) => b.scope === 'family' || !b.ownerUserId || b.ownerUserId === currentUserId
+        );
+        const resolvedBudgets = ResolveEffectiveBudget.resolveAll(privacyBudgets, year, month + 1);
+        const budget = resolvedBudgets.find((r: any) => r.budget.categoryId === savedTx.categoryId)?.budget;
         if (budget) {
           const progressAfter = await new CalculateBudgetProgress(transactionRepo).execute(budget);
           await BudgetAlertService.checkAndAlert(progressAfter, categoryName, savedTx);

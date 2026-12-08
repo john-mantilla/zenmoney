@@ -12,6 +12,8 @@ import { Text, Surface, Switch, Divider, List, Chip, TextInput, Button, IconButt
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useAppTheme } from '@/src/presentation/theme';
 import { useHabitSettingsStore } from '@/src/infrastructure/state/habitSettingsStore';
+import { useAtomicHabitsStore } from '@/src/infrastructure/state/atomicHabitsStore';
+import { HabitActionService } from '@/src/infrastructure/services/HabitActionService';
 import { Category } from '@/src/domain/entities/Category';
 
 interface HabitSettingsSectionProps {
@@ -155,7 +157,11 @@ export const HabitSettingsSection: React.FC<HabitSettingsSectionProps> = ({
             right={() => (
               <Switch
                 value={settings.notificationsEnabled}
-                onValueChange={setNotificationsEnabled}
+                onValueChange={(enabled) => {
+                  setNotificationsEnabled(enabled);
+                  const habits = useAtomicHabitsStore.getState().habits;
+                  HabitActionService.syncHabitNotifications(habits, { ...settings, notificationsEnabled: enabled }).catch(() => {});
+                }}
                 color={theme.colors.primary}
               />
             )}

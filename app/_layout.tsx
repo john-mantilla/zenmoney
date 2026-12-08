@@ -30,6 +30,7 @@ import { AppAlertProvider } from '@/src/presentation/services/AppAlert';
 import { LocalDatabase } from '@/src/data/local/LocalDatabase';
 import NetInfo from '@react-native-community/netinfo';
 import { SyncService } from '@/src/infrastructure/services/SyncService';
+import { NotificationNavigationService } from '@/src/infrastructure/services/NotificationNavigationService';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from '@/src/infrastructure/state/queryClient';
 import { AppErrorBoundary } from '@/src/presentation/components';
@@ -217,6 +218,15 @@ function RootLayoutNav() {
       }
     }
   }, [isInitialized, isAuthenticated, hasAccounts, segments]);
+
+  // 3.1. Escuchar respuestas a notificaciones locales/push para navegar a la pantalla objetivo
+  useEffect(() => {
+    if (!isInitialized || !isAuthenticated || !hasAccounts) return;
+
+    return NotificationNavigationService.subscribe((route) => {
+      router.push(route as any);
+    });
+  }, [isInitialized, isAuthenticated, hasAccounts, router]);
 
   // Pantalla de carga sutil mientras se inicializa el estado global de la app
   if (!isInitialized) {

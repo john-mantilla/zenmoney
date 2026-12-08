@@ -8,7 +8,7 @@
 
 import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { SupabaseTransactionRepository } from '@/src/data/repositories/SupabaseTransactionRepository';
+import { HybridTransactionRepository } from '@/src/data/repositories/HybridTransactionRepository';
 import { isBillTransaction } from '@/src/domain/entities/Transaction';
 import { BudgetAlertService } from './BudgetAlertService';
 
@@ -17,27 +17,36 @@ const LAST_NOTIFIED_BILL_SIGNATURE_KEY = 'zenmoney:last_notified_bill_signature'
 
 let Notifications: typeof import('expo-notifications') | null = null;
 
-if (Platform.OS !== 'web') {
-  try {
-    Notifications = require('expo-notifications');
-  } catch (err) {
-    console.warn('[BillAlertService] Notificaciones nativas no disponibles:', err);
+function getNotificationModule(): typeof import('expo-notifications') | null {
+  if (Notifications) return Notifications;
+  if (Platform.OS !== 'web') {
+    try {
+      Notifications = require('expo-notifications');
+    } catch (err) {
+      console.warn('[BillAlertService] Notificaciones nativas no disponibles:', err);
+    }
   }
+  return Notifications;
 }
 
 export class BillAlertService {
+  /** @internal Soporte para pruebas unitarias */
+  static setNotificationModule(mock: any): void {
+    Notifications = mock;
+  }
+
   /**
    * Programa o notifica facturas que vencen HOY a las 2:00 PM (14:00 hrs).
    * Deduplica mediante firma única (`fecha_cantidad_montoTotal`) para notificar máximo una vez al día.
+   * Si ya no hay facturas pendientes para hoy, cancela cualquier alerta previa programada.
    */
   static async scheduleBillAlerts(): Promise<void> {
-    if (Platform.OS === 'web' || !Notifications) return;
+    const notif = getNotificationModule();
+    if (Platform.OS === 'web' || !notif) return;
 
     try {
-      const transactionRepo = new SupabaseTransactionRepository();
-      const pendingTxs = await transactionRepo.getAll({ status: 'pending' });
-
-      if (pendingTxs.length === 0) return;
+      const transactionRepo = new HybridTransactionRepository();
+      const pendingTxs = await transactionRepo.getAll({ status: 'pending' }, true);
 
       const now = new Date();
       const year = now.getFullYear();
@@ -52,7 +61,11 @@ export class BillAlertService {
         return dueDate === todayStr && tx.amount > 0;
       });
 
-      if (todayBills.length === 0) return;
+      if (todayBills.length === 0) {
+        await this.cancelExistingAlerts();
+        await AsyncStorage.removeItem(LAST_NOTIFIED_BILL_SIGNATURE_KEY);
+        return;
+      }
 
       const count = todayBills.length;
       const totalAmount = todayBills.reduce((sum, tx) => sum + Number(tx.amount), 0);
@@ -89,12 +102,18 @@ export class BillAlertService {
       let trigger: any;
       if (now.getHours() >= 14) {
         // Si ya pasaron las 2:00 PM del día actual, notificar una sola vez inmediatamente
-        trigger = { seconds: 2, type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL };
+        trigger = {
+          seconds: 2,
+          type: notif.SchedulableTriggerInputTypes?.TIME_INTERVAL || 'timeInterval',
+        };
       } else {
-        trigger = targetTime;
+        trigger = {
+          type: notif.SchedulableTriggerInputTypes?.DATE || 'date',
+          date: targetTime,
+        };
       }
 
-      const id = await Notifications.scheduleNotificationAsync({
+      const id = await notif.scheduleNotificationAsync({
         content: {
           title,
           body,
@@ -113,14 +132,15 @@ export class BillAlertService {
   }
 
   static async cancelExistingAlerts(): Promise<void> {
-    if (Platform.OS === 'web' || !Notifications) return;
+    const notif = getNotificationModule();
+    if (Platform.OS === 'web' || !notif) return;
 
     try {
       const existing = await AsyncStorage.getItem(SCHEDULED_BILL_KEYS);
       if (existing) {
         const ids: string[] = JSON.parse(existing);
         for (const id of ids) {
-          await Notifications.cancelScheduledNotificationAsync(id);
+          await notif.cancelScheduledNotificationAsync(id);
         }
         await AsyncStorage.removeItem(SCHEDULED_BILL_KEYS);
       }

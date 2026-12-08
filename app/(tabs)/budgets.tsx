@@ -7,7 +7,8 @@
  */
 
 import React, { useEffect, useState, useCallback } from 'react';
-import { View, StyleSheet, ScrollView, RefreshControl, Pressable, Platform } from 'react-native';
+import { Platform, Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Text, FAB, Card, ProgressBar, Button, Dialog, Portal, TextInput, ActivityIndicator, IconButton, HelperText, RadioButton, Surface, SegmentedButtons, Chip } from 'react-native-paper';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useAppTheme } from '@/src/presentation/theme';
@@ -16,11 +17,14 @@ import { HybridBudgetRepository } from '@/src/data/repositories/HybridBudgetRepo
 import { HybridTransactionRepository } from '@/src/data/repositories/HybridTransactionRepository';
 import { HybridCategoryRepository } from '@/src/data/repositories/HybridCategoryRepository';
 import { SuggestRealisticBudget, RealisticBudgetSuggestion } from '@/src/domain/usecases/SuggestRealisticBudget';
+import { ApplyBudgetCalibration } from '@/src/domain/usecases/ApplyBudgetCalibration';
 import { CalculateBudgetRollover } from '@/src/domain/usecases/CalculateBudgetRollover';
 import { ResolveEffectiveBudget, ResolvedBudgetItem } from '@/src/domain/usecases/ResolveEffectiveBudget';
 import { AtomicPacingService } from '@/src/domain/services/AtomicPacingService';
 import { getImputedAmountForCategoryInMonth } from '@/src/domain/utils/budgetUtils';
 import { useHabitSettingsStore } from '@/src/infrastructure/state/habitSettingsStore';
+import { useAtomicHabitsStore } from '@/src/infrastructure/state/atomicHabitsStore';
+import { HabitNotificationManager } from '@/src/infrastructure/services/HabitNotificationManager';
 import { Budget, BudgetProgress } from '@/src/domain/entities/Budget';
 import { Category } from '@/src/domain/entities/Category';
 import { Transaction } from '@/src/domain/entities/Transaction';
@@ -102,6 +106,36 @@ export default function BudgetsScreen() {
   const [calibrationSuggestions, setCalibrationSuggestions] = useState<RealisticBudgetSuggestion[]>([]);
   const [dismissedCalibrations, setDismissedCalibrations] = useState<Record<string, boolean>>({});
   const [suggestionsExpanded, setSuggestionsExpanded] = useState(false);
+
+  const getCalibrationDismissKey = (year: number, month: number) =>
+    `zenmoney:dismissed_budget_calibrations_${year}_${month}`;
+
+  useEffect(() => {
+    let active = true;
+    AsyncStorage.getItem(getCalibrationDismissKey(selectedYear, selectedMonth))
+      .then((raw) => {
+        if (!active) return;
+        if (raw) {
+          setDismissedCalibrations(JSON.parse(raw));
+        } else {
+          setDismissedCalibrations({});
+        }
+      })
+      .catch(() => {
+        if (active) setDismissedCalibrations({});
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedYear, selectedMonth]);
+
+  const persistDismissedCalibration = async (categoryId: string) => {
+    setDismissedCalibrations((prev) => {
+      const next = { ...prev, [categoryId]: true };
+      AsyncStorage.setItem(getCalibrationDismissKey(selectedYear, selectedMonth), JSON.stringify(next)).catch(() => {});
+      return next;
+    });
+  };
 
   const toggleExpand = (catId: string) => {
     setExpandedCategories(prev => ({
@@ -826,47 +860,41 @@ export default function BudgetsScreen() {
                       const { userProfile } = require('@/src/infrastructure/auth/authStore').useAuthStore.getState();
                       const currentUserId = userProfile?.id;
 
-                      let targetBudget: Budget | undefined = undefined;
-                      for (const bp of budgetsProgress) {
-                        if (bp.categoryId === sug.categoryId && bp.budget) {
-                          targetBudget = bp.budget;
-                          break;
-                        }
-                        const child = bp.children.find(c => c.categoryId === sug.categoryId || c.budget.categoryId === sug.categoryId);
-                        if (child?.budget) {
-                          targetBudget = child.budget;
-                          break;
-                        }
+                      const targetItem = budgetsProgress.find((bp) => bp.categoryId === sug.categoryId);
+                      if (!targetItem) {
+                        throw new Error('No se encontró el presupuesto objetivo para calibrar.');
                       }
-
-                      const scopeToUse = targetBudget?.scope || 'family';
-                      const ownerUserId = scopeToUse === 'individual' ? (targetBudget?.ownerUserId || currentUserId) : null;
 
                       const existingTargetBudgets = await budgetRepo.getByMonth(selectedYear, selectedMonth);
-                      const exists = existingTargetBudgets.find(b => 
-                        b.categoryId === sug.categoryId && 
-                        b.scope === scopeToUse && 
-                        (scopeToUse === 'family' || b.ownerUserId === ownerUserId)
-                      );
+                      const operations = ApplyBudgetCalibration.buildOperations({
+                        newAmount,
+                        budgetItem: {
+                          categoryId: targetItem.categoryId,
+                          hasDirectBudget: targetItem.hasDirectBudget,
+                          budget: targetItem.budget,
+                          parentDirectSpent: targetItem.parentDirectSpent ?? 0,
+                          children: targetItem.children.map((c) => ({
+                            categoryId: c.categoryId,
+                            amountLimit: c.amountLimit,
+                            spent: c.spent,
+                            budget: c.budget,
+                          })),
+                        },
+                        existingMonthBudgets: existingTargetBudgets,
+                        year: selectedYear,
+                        month: selectedMonth,
+                        currentUserId,
+                      });
 
-                      if (exists) {
-                        await budgetRepo.update(exists.id, {
-                          amountLimit: newAmount,
-                          scope: scopeToUse,
-                          ownerUserId,
-                        });
-                      } else {
-                        await budgetRepo.create({
-                          categoryId: sug.categoryId,
-                          amountLimit: newAmount,
-                          year: selectedYear,
-                          month: selectedMonth,
-                          scope: scopeToUse,
-                          ownerUserId,
-                        });
+                      for (const op of operations) {
+                        if (op.type === 'update') {
+                          await budgetRepo.update(op.id, op.data);
+                        } else {
+                          await budgetRepo.create(op.data);
+                        }
                       }
 
-                      setDismissedCalibrations(prev => ({ ...prev, [sug.categoryId]: true }));
+                      await persistDismissedCalibration(sug.categoryId);
                       hapticSuccess();
                       AppAlert.alert('Presupuesto Actualizado', `Se ha aplicado la meta de $${newAmount.toLocaleString('es-CO')} a ${sug.categoryName} exitosamente.`);
                       await loadData(true);
@@ -878,7 +906,7 @@ export default function BudgetsScreen() {
                     }
                   }}
                   onDismiss={() => {
-                    setDismissedCalibrations((prev) => ({ ...prev, [sug.categoryId]: true }));
+                    persistDismissedCalibration(sug.categoryId);
                   }}
                 />
               ))}
@@ -1443,12 +1471,14 @@ export default function BudgetsScreen() {
             setSelectedAtomicBudget(null);
           }}
           onHabitCreated={(habit) => {
+            useAtomicHabitsStore.getState().addHabit(habit);
+            HabitNotificationManager.scheduleHabitNudge(habit, habitSettings).catch(() => {});
             setAtomicModalVisible(false);
             setSelectedAtomicBudget(null);
             hapticSuccess();
             AppAlert.alert(
               '¡Hábito Creado!',
-              `Se configuró "${habit.title}" con Safe-to-Spend y micro-reglas de comportamiento.`
+              `Se configuró "${habit.title}" con Safe-to-Spend y recordatorio diario.`
             );
           }}
         />

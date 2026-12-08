@@ -12,7 +12,7 @@ import { useAppTheme } from '@/src/presentation/theme';
 import { useAuthStore } from '@/src/infrastructure/auth/authStore';
 import { useDateStore } from '@/src/infrastructure/state/useDateStore';
 import * as Haptics from 'expo-haptics';
-import { BalanceCard, TransactionCard, EmptyState, AmountDisplay, NetworkStatusBar, ChallengeCard, ZenHabitsNudgeCard, AccountIcon } from '@/src/presentation/components';
+import { BalanceCard, TransactionCard, EmptyState, AmountDisplay, NetworkStatusBar, ChallengeCard, ZenHabitsNudgeCard, AccountIcon, OneTapHabitBanner } from '@/src/presentation/components';
 import { getAccountBrandInfo } from '@/src/presentation/theme/accountBrands';
 import { HybridAccountRepository } from '@/src/data/repositories/HybridAccountRepository';
 import { HybridTransactionRepository } from '@/src/data/repositories/HybridTransactionRepository';
@@ -37,6 +37,9 @@ import { ZenBottomSheet } from '@/src/presentation/components/ZenBottomSheet';
 import { SyncService } from '@/src/infrastructure/services/SyncService';
 import { isOnlineFast } from '@/src/infrastructure/utils/network';
 import { useHabitStore } from '@/src/infrastructure/state/habitStore';
+import { useAtomicHabitsStore } from '@/src/infrastructure/state/atomicHabitsStore';
+import { useHabitSettingsStore } from '@/src/infrastructure/state/habitSettingsStore';
+import { HabitActionService } from '@/src/infrastructure/services/HabitActionService';
 import { HabitPattern } from '@/src/domain/entities/HabitPattern';
 import { EvaluateHabitNudge } from '@/src/domain/usecases/EvaluateHabitNudge';
 import { useRouter, useFocusEffect, useLocalSearchParams } from 'expo-router';
@@ -91,6 +94,11 @@ export default function DashboardScreen() {
   const [toastVisible, setToastVisible] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
   const [toastTxId, setToastTxId] = useState<string | null>(null);
+
+  const atomicHabits = useAtomicHabitsStore((s) => s.habits);
+  const atomicHabitLogs = useAtomicHabitsStore((s) => s.habitLogs);
+  const habitSettings = useHabitSettingsStore((s) => s.settings);
+  const isHabitCategoryActive = useHabitSettingsStore((s) => s.isCategoryActive);
 
   useEffect(() => {
     if (params.voiceToast === 'true') {
@@ -745,6 +753,49 @@ export default function DashboardScreen() {
             </TouchableOpacity>
           </View>
         </View>
+
+        {/* Banners de 1 toque para Hábitos Atómicos activos hoy */}
+        {(() => {
+          if (!habitSettings.isGloballyEnabled) return null;
+          const today = getLocalDateString();
+          const handledIds = new Set(
+            atomicHabitLogs.filter((l) => l.date === today).map((l) => l.habitId)
+          );
+          const activeHabits = atomicHabits.filter(
+            (h) => h.isEnabled && isHabitCategoryActive(h.categoryId) && !handledIds.has(h.id)
+          );
+          if (activeHabits.length === 0) return null;
+
+          return activeHabits.slice(0, 2).map((habit) => (
+            <OneTapHabitBanner
+              key={habit.id}
+              habit={habit}
+              onRegisterOneTap={async (selectedHabit) => {
+                try {
+                  const res = await HabitActionService.registerHabitOneTap(selectedHabit);
+                  if (res.transactionCreated) {
+                    await loadData();
+                  }
+                  setToastMessage(
+                    res.transactionCreated
+                      ? `✅ Hábito "${selectedHabit.title}" registrado.`
+                      : `🎯 Micro-victoria "${selectedHabit.title}" confirmada.`
+                  );
+                  setToastVisible(true);
+                } catch (err: any) {
+                  setToastMessage(err?.message || 'No se pudo registrar el hábito.');
+                  setToastVisible(true);
+                }
+              }}
+              onAdjustAmount={() => router.push('/transaction/new')}
+              onSkip={(selectedHabit) => {
+                HabitActionService.skipHabitToday(selectedHabit.id);
+                setToastMessage(`Hábito "${selectedHabit.title}" omitido por hoy.`);
+                setToastVisible(true);
+              }}
+            />
+          ));
+        })()}
 
         {/* Aviso de posible vacío en el registro: lleva más días de lo habitual sin anotar nada */}
         {registrationGapDays !== null && (

@@ -68,27 +68,32 @@ export class BudgetAlertService {
     transaction: Transaction
   ): Promise<void> {
     const { percentage, budget } = progress;
+    if (!budget.amountLimit || budget.amountLimit <= 0) return;
+
+    const amountBeforeTx = progress.spent - transaction.amount;
+    const percentageBeforeTx = (amountBeforeTx / budget.amountLimit) * 100;
+
     const spentFormatted = Math.abs(progress.spent).toLocaleString('es-CO');
     const limitFormatted = Math.abs(budget.amountLimit).toLocaleString('es-CO');
 
     // Inicializar permisos rápidamente
     await this.requestPermissions();
 
-    // 1. Alerta Crítica (Sobregiro - Gasto > 100%)
+    // 1. Alerta Crítica (Sobregiro - Gasto >= 100% justo después de esta transacción)
+    // Evaluamos si el gasto recién cruzó el 100% para evitar alertas repetidas en cada compra posterior
     if (percentage >= 100) {
-      await this.sendNotification(
-        '🚨 Presupuesto Excedido',
-        `Has superado el límite mensual en la categoría ${categoryName}. ` +
-        `Gastado: $${spentFormatted} de $${limitFormatted} presupuestados.`
-      );
+      if (percentageBeforeTx < 100) {
+        await this.sendNotification(
+          '🚨 Presupuesto Excedido',
+          `Has superado el límite mensual en la categoría ${categoryName}. ` +
+          `Gastado: $${spentFormatted} de $${limitFormatted} presupuestados.`
+        );
+      }
     }
     
     // 2. Alerta Preventiva (Gasto entre 80% y 100% justo después de esta transacción)
     // Evaluamos si el gasto recién cruzó el 80% para evitar alertas duplicadas
     else if (percentage >= 80) {
-      const amountBeforeTx = progress.spent - transaction.amount;
-      const percentageBeforeTx = (amountBeforeTx / budget.amountLimit) * 100;
-
       if (percentageBeforeTx < 80) {
         await this.sendNotification(
           '⚠️ Alerta de Presupuesto (80%)',
