@@ -28,6 +28,7 @@ import { GetQuickAddSuggestions, QuickAddSuggestions } from '@/src/domain/usecas
 import { MatchCategorizationRule } from '@/src/domain/usecases/MatchCategorizationRule';
 import { LearnCategorizationFromCorrection } from '@/src/domain/usecases/LearnCategorizationFromCorrection';
 import { CalculateBudgetProgress } from '@/src/domain/usecases/CalculateBudgetProgress';
+import { BuildLiveBudgetMap } from '@/src/domain/usecases/BuildLiveBudgetMap';
 import { ProjectBudgetExhaustion } from '@/src/domain/usecases/ProjectBudgetExhaustion';
 import { DetectAtypicalExpense } from '@/src/domain/usecases/DetectAtypicalExpense';
 import { CalculateAccountBalance } from '@/src/domain/usecases/CalculateAccountBalance';
@@ -175,6 +176,7 @@ export default function NewTransactionScreen() {
 
   useEffect(() => {
     async function loadData() {
+      let effectiveBudgetDateStr = transactionDate;
       try {
         // 1. Carga Crítica Ultrarrápida (<10ms): Cuentas y Categorías básicas desde SQLite
         const [loadedAccs, loadedCats, loadedTags] = await Promise.all([
@@ -213,6 +215,7 @@ export default function NewTransactionScreen() {
             }
             setTransferToAccountId(tx.transferToAccountId || '');
             setTransactionDate(tx.transactionDate);
+            effectiveBudgetDateStr = tx.transactionDate;
             setIsPrivate(tx.isPrivate);
             if (tx.tags && tx.tags.length > 0) {
               setSelectedTagIds(tx.tags.map(t => t.id));
@@ -388,14 +391,36 @@ export default function NewTransactionScreen() {
         // Background B: Precargar mapa de presupuestos para LiveBudgetMeter
         (async () => {
           try {
-            const now = new Date();
-            const currentBudgets = await budgetRepo.getByMonth(now.getFullYear(), now.getMonth() + 1, true);
-            const calcProgress = new CalculateBudgetProgress(transactionRepo);
-            const map: Record<string, { limit: number; spent: number }> = {};
-            for (const b of currentBudgets) {
-              const p = await calcProgress.execute(b, loadedCats);
-              map[b.categoryId] = { limit: Number(b.amountLimit) || 0, spent: Number(p.spent) || 0 };
-            }
+            const parsedDate = effectiveBudgetDateStr ? new Date(`${effectiveBudgetDateStr}T00:00:00`) : new Date();
+            const targetDate = isNaN(parsedDate.getTime()) ? new Date() : parsedDate;
+            const targetYear = targetDate.getFullYear();
+            const targetMonth = targetDate.getMonth() + 1;
+            const monthStr = String(targetMonth).padStart(2, '0');
+            const lastDay = new Date(targetYear, targetMonth, 0).getDate();
+
+            const [allBudgets, monthlyExpenses] = await Promise.all([
+              budgetRepo.getAll(true),
+              transactionRepo.getAll(
+                {
+                  startDate: `${targetYear}-${monthStr}-01`,
+                  endDate: `${targetYear}-${monthStr}-${String(lastDay).padStart(2, '0')}`,
+                  type: 'expense',
+                  status: 'confirmed',
+                  includeAmortizations: true,
+                },
+                true
+              ),
+            ]);
+
+            const map = BuildLiveBudgetMap.execute({
+              allBudgets,
+              categories: loadedCats,
+              expenses: monthlyExpenses,
+              year: targetYear,
+              month: targetMonth,
+              currentUserId: userProfile?.id,
+              excludeTransactionId: isEditing ? id : null,
+            });
             setBudgetSpentMap(map);
           } catch {}
         })();
