@@ -19,6 +19,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import JSZip from "https://esm.sh/jszip@3.10.1";
+import { parseDianInvoiceXml } from "./dianParser.ts";
 
 // ─── Verificación de firma del webhook (esquema Svix, usado por Resend) ───
 async function verifyResendSignature(payload: string, headers: Headers, secret: string): Promise<boolean> {
@@ -323,23 +324,16 @@ serve(async (req) => {
 
             if (xmlEntry) {
               const outerXml = await (xmlEntry as any).async("string");
-              const cdataMatch = /<cac:ExternalReference>[\s\S]*?<cbc:Description>\s*<!\[CDATA\[([\s\S]*?)\]\]>\s*<\/cbc:Description>/.exec(outerXml);
-              const invoiceXml = cdataMatch ? cdataMatch[1] : outerXml;
+              const fallbackName = subjectMatch ? subjectMatch[2] : cleanSubject || 'Proveedor Factura Electrónica';
+              const parsed = parseDianInvoiceXml(
+                outerXml,
+                fallbackName,
+                subjectMatch ? subjectMatch[3] : email_id,
+                todayStr,
+                subjectMatch ? subjectMatch[1] : undefined
+              );
 
-              const amountMatch = /<cbc:PayableAmount[^>]*>([\d.]+)<\/cbc:PayableAmount>/.exec(invoiceXml);
-              const issueDateMatch = /<cbc:IssueDate>([\d-]+)<\/cbc:IssueDate>/.exec(invoiceXml);
-              const supplierBlockMatch = /<cac:AccountingSupplierParty>[\s\S]*?<\/cac:AccountingSupplierParty>/.exec(invoiceXml);
-              const supplierBlock = supplierBlockMatch ? supplierBlockMatch[0] : "";
-              const storeNameMatch = /<cac:PhysicalLocation>\s*<cbc:Name>([^<]+)<\/cbc:Name>/.exec(supplierBlock);
-              const legalNameMatch = /<cac:PartyName>\s*<cbc:Name>([^<]+)<\/cbc:Name>/.exec(supplierBlock);
-              const invoiceIdMatch = /<cbc:ID>([^<]+)<\/cbc:ID>/.exec(invoiceXml);
-              const supplierNitMatch = /<cbc:CompanyID[^>]*>([^<]+)<\/cbc:CompanyID>/.exec(supplierBlock);
-
-              const amount = amountMatch ? parseFloat(amountMatch[1]) : null;
-              const issueDate = issueDateMatch ? issueDateMatch[1] : todayStr;
-              const invoiceNumber = invoiceIdMatch?.[1] || (subjectMatch ? subjectMatch[3] : email_id);
-              const supplierNit = supplierNitMatch?.[1] || (subjectMatch ? subjectMatch[1] : 'dian');
-              const rawInputTag = `${supplierNit};${invoiceNumber}`;
+              const rawInputTag = `${parsed.supplierNit};${parsed.invoiceNumber}`;
 
               // Evitar duplicados
               const { data: existing } = await supabase
@@ -356,10 +350,7 @@ serve(async (req) => {
                 );
               }
 
-              const fallbackName = subjectMatch ? subjectMatch[2] : cleanSubject || 'Proveedor Factura Electrónica';
-              const merchantName = (storeNameMatch?.[1] || legalNameMatch?.[1] || fallbackName).trim();
-
-              if (amount) {
+              if (parsed.amount) {
                 const { data: newTx } = await supabase
                   .from("transactions")
                   .insert({
@@ -368,14 +359,14 @@ serve(async (req) => {
                     category_id: null,
                     created_by_user_id: adminProfile.id,
                     type: "expense",
-                    amount,
+                    amount: parsed.amount,
                     currency: "COP",
-                    description: `Factura Electrónica (${merchantName})`,
-                    merchant_name: merchantName,
-                    transaction_date: issueDate,
+                    description: parsed.description,
+                    merchant_name: parsed.merchantName,
+                    transaction_date: parsed.issueDate,
                     status: "pending",
                     input_method: "email",
-                    ai_metadata: { raw_input: rawInputTag, parsed_amount: amount, is_dian_invoice: true },
+                    ai_metadata: { raw_input: rawInputTag, parsed_amount: parsed.amount, is_dian_invoice: true },
                   })
                   .select("id")
                   .single();
