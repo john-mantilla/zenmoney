@@ -4,14 +4,14 @@
  */
 
 export const BUILD_CONFIG = {
-  version: '1.7.2',
+  version: '1.7.3',
   android: {
     // Enlace a la compilación más reciente en Expo EAS
-    latestBuildUrl: 'https://expo.dev/accounts/jmantilla.zen/projects/zenmoney/builds/9e8030e1-0278-429d-aa35-5ca2c50e7e18',
+    latestBuildUrl: 'https://expo.dev/accounts/jmantilla.zen/projects/zenmoney/builds/11c3a379-6fd1-429e-a769-30a446730409',
     // Enlace al historial completo de versiones públicas en EAS
     allBuildsUrl: 'https://expo.dev/accounts/jmantilla.zen/projects/zenmoney/builds',
     // Generador de QR dinámico a partir de la URL del build actual
-    getQrCodeUrl: (url: string = 'https://expo.dev/accounts/jmantilla.zen/projects/zenmoney/builds/9e8030e1-0278-429d-aa35-5ca2c50e7e18') =>
+    getQrCodeUrl: (url: string = 'https://expo.dev/accounts/jmantilla.zen/projects/zenmoney/builds/11c3a379-6fd1-429e-a769-30a446730409') =>
       `https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(url)}`,
   },
 };
