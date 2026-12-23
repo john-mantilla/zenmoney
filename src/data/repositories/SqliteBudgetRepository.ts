@@ -158,6 +158,28 @@ export class SqliteBudgetRepository implements BudgetRepository {
     }
   }
 
+  async syncWithRemote(remoteBudgets: Budget[], year?: number, month?: number): Promise<void> {
+    const db = this.getDb();
+    await this.bulkSave(remoteBudgets);
+
+    const remoteIds = remoteBudgets.map(b => b.id);
+    let query = `DELETE FROM budgets WHERE id NOT IN (SELECT record_id FROM sync_actions_queue WHERE table_name = 'budgets')`;
+    const params: any[] = [];
+
+    if (year !== undefined && month !== undefined) {
+      query += ' AND year = ? AND month = ?';
+      params.push(year, month);
+    }
+
+    if (remoteIds.length > 0) {
+      const placeholders = remoteIds.map(() => '?').join(',');
+      query += ` AND id NOT IN (${placeholders})`;
+      params.push(...remoteIds);
+    }
+
+    await db.runAsync(query + ';', params);
+  }
+
   async getUnsynced(): Promise<Budget[]> {
     const db = this.getDb();
     const rows = await db.getAllAsync<any>(

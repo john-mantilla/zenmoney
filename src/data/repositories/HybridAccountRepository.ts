@@ -66,6 +66,8 @@ export class HybridAccountRepository implements AccountRepository {
         const remote = await this.remoteRepo.getAll();
         if (remote && remote.length > 0) {
           await this.localRepo!.bulkSave(remote);
+          // Asegurar que los saldos en SQLite queden consolidados sin caer en null o stale
+          await this.localRepo!.recalculateAll().catch(() => {});
           return this.localRepo!.getAll();
         }
       } catch (err) {

@@ -30,6 +30,7 @@ import { AppAlertProvider } from '@/src/presentation/services/AppAlert';
 import { LocalDatabase } from '@/src/data/local/LocalDatabase';
 import NetInfo from '@react-native-community/netinfo';
 import { SyncService } from '@/src/infrastructure/services/SyncService';
+import { SyncRealtimeService } from '@/src/infrastructure/services/SyncRealtimeService';
 import { NotificationNavigationService } from '@/src/infrastructure/services/NotificationNavigationService';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from '@/src/infrastructure/state/queryClient';
@@ -105,7 +106,7 @@ function RootLayoutNav() {
   const router = useRouter();
   const segments = useSegments();
 
-  const { initialize, isInitialized, isAuthenticated, hasAccounts } = useAuthStore();
+  const { initialize, isInitialized, isAuthenticated, hasAccounts, userProfile } = useAuthStore();
 
   // Atajo de app (mantener presionado el ícono): salta directo al registro de gasto,
   // sin pasar por abrir el Dashboard primero. Android lo puede fijar en el home screen;
@@ -184,6 +185,19 @@ function RootLayoutNav() {
       clearInterval(interval);
     };
   }, []);
+
+  // 2b. Suscripción permanente a Supabase Realtime para reflejar cambios de la Web en segundos
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    if (isInitialized && isAuthenticated && userProfile?.familyGroupId) {
+      SyncRealtimeService.start(userProfile.familyGroupId);
+    } else {
+      SyncRealtimeService.stop();
+    }
+    return () => {
+      SyncRealtimeService.stop();
+    };
+  }, [isInitialized, isAuthenticated, userProfile?.familyGroupId]);
 
   // Ocultar Splash Screen una vez inicializado (solo en plataformas nativas)
   useEffect(() => {

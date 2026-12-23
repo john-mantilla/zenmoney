@@ -209,5 +209,16 @@ describe('SyncService Concurrency & Deduplication', () => {
 
       updateSpy.mockRestore();
     });
+
+    it('notifica a los suscriptores cuando finaliza una sincronización nube -> local', async () => {
+      const listener = vi.fn();
+      const unsubscribe = SyncService.subscribe(listener);
+
+      (SyncService as any).remoteAccountRepo.getAll = vi.fn().mockResolvedValue([]);
+      await SyncService.syncCloudToLocal();
+
+      expect(listener).toHaveBeenCalledTimes(1);
+      unsubscribe();
+    });
   });
 });

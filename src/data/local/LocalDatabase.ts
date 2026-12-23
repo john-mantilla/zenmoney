@@ -101,9 +101,17 @@ export class LocalDatabase {
         is_private INTEGER NOT NULL DEFAULT 0,
         synced INTEGER NOT NULL DEFAULT 1,
         created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
+        updated_at TEXT NOT NULL,
+        synced_at TEXT
       );
     `);
+
+    // Migraciones defensivas para la tabla transactions
+    try {
+      await database.execAsync('ALTER TABLE transactions ADD COLUMN synced_at TEXT;');
+    } catch {
+      // Ignorar si la columna ya existe
+    }
 
     // Tabla de presupuestos
     await database.execAsync(`
@@ -195,9 +203,15 @@ export class LocalDatabase {
       CREATE TABLE IF NOT EXISTS transaction_tags (
         transaction_id TEXT NOT NULL,
         tag_id TEXT NOT NULL,
+        created_at TEXT,
         PRIMARY KEY (transaction_id, tag_id)
       );
     `);
+    try {
+      await database.execAsync('ALTER TABLE transaction_tags ADD COLUMN created_at TEXT;');
+    } catch {
+      // Ignorar si ya existe
+    }
 
     // Tabla de reglas recurrentes (Recurring Rules)
     await database.execAsync(`
@@ -231,6 +245,21 @@ export class LocalDatabase {
       );
     `);
 
+    // Tabla de metas de ahorro (Paridad estructural con Supabase)
+    await database.execAsync(`
+      CREATE TABLE IF NOT EXISTS savings_goals (
+        id TEXT PRIMARY KEY,
+        family_group_id TEXT NOT NULL,
+        owner_user_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        target_amount REAL NOT NULL,
+        current_amount REAL NOT NULL DEFAULT 0,
+        target_date TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TEXT NOT NULL
+      );
+    `);
+
     // Índices de alto rendimiento para escalabilidad a 5+ años (B-Trees)
     const indexes = [
       'CREATE INDEX IF NOT EXISTS idx_transactions_account_status ON transactions(account_id, status);',
@@ -260,6 +289,7 @@ export class LocalDatabase {
     await database.execAsync('DELETE FROM transaction_tags;');
     await database.execAsync('DELETE FROM recurring_rules;');
     await database.execAsync('DELETE FROM auto_categorization_rules;');
+    await database.execAsync('DELETE FROM savings_goals;');
     await database.execAsync('DELETE FROM sync_actions_queue;');
     await database.execAsync('DELETE FROM sync_metadata;');
   }

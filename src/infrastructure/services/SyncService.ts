@@ -13,16 +13,18 @@ import { SqliteTagRepository } from '../../data/repositories/SqliteTagRepository
 import { SqliteBudgetRepository } from '../../data/repositories/SqliteBudgetRepository';
 import { SqliteRecurringRuleRepository } from '../../data/repositories/SqliteRecurringRuleRepository';
 import { SqliteCategorizationRuleRepository } from '../../data/repositories/SqliteCategorizationRuleRepository';
-import { CalculateAccountBalance } from '../../domain/usecases/CalculateAccountBalance';
 import { Account } from '../../domain/entities/Account';
 import { Transaction } from '../../domain/entities/Transaction';
 import { isOnlineFast, withTimeout } from '../utils/network';
 import { Platform } from 'react-native';
 
+type SyncListener = () => void;
+
 export class SyncService {
   private static isSyncing = false;
   private static isCloudSyncing = false;
   private static inFlightFullSync: Promise<void> | null = null;
+  private static listeners = new Set<SyncListener>();
   private static remoteTransactionRepo = new SupabaseTransactionRepository();
   private static remoteAccountRepo = new SupabaseAccountRepository();
   private static remoteCategoryRepo = new SupabaseCategoryRepository();
@@ -30,6 +32,23 @@ export class SyncService {
   private static remoteTagRepo = new SupabaseTagRepository();
   private static remoteRecurringRuleRepo = new SupabaseRecurringRuleRepository();
   private static remoteCategorizationRepo = new SupabaseCategorizationRuleRepository();
+
+  static subscribe(listener: SyncListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private static notifyListeners(): void {
+    this.listeners.forEach((listener) => {
+      try {
+        listener();
+      } catch (err) {
+        console.warn('[SyncService] Listener error:', err);
+      }
+    });
+  }
 
   static async syncPendingActions(): Promise<void> {
     if (Platform.OS === 'web') return;
@@ -56,11 +75,41 @@ export class SyncService {
            LIMIT 50;`
         )) || [];
         for (const ot of orphanUnsyncedTxs) {
+          let tagIds: string[] = [];
+          try {
+            const tagRows = await db.getAllAsync<{ tag_id: string }>(
+              'SELECT tag_id FROM transaction_tags WHERE transaction_id = ?;',
+              [ot.id]
+            );
+            if (Array.isArray(tagRows)) {
+              tagIds = tagRows.map(r => r.tag_id);
+            }
+          } catch {}
+
+          const payload = {
+            id: ot.id,
+            accountId: ot.account_id,
+            categoryId: ot.category_id,
+            type: ot.type,
+            amount: ot.amount,
+            currency: ot.currency,
+            description: ot.description,
+            merchantName: ot.merchant_name,
+            transactionDate: ot.transaction_date,
+            transferToAccountId: ot.transfer_to_account_id,
+            isRecurringInstance: ot.is_recurring_instance === 1,
+            recurringRuleId: ot.recurring_rule_id,
+            status: ot.status,
+            inputMethod: ot.input_method,
+            isPrivate: ot.is_private === 1,
+            ...(tagIds.length > 0 && { tags: tagIds }),
+          };
+
           const actionId = 'act_' + Math.random().toString(36).substring(2, 15);
           await db.runAsync(
             `INSERT INTO sync_actions_queue (id, action_type, table_name, record_id, payload, created_at)
              VALUES (?, 'INSERT', 'transactions', ?, ?, ?);`,
-            [actionId, ot.id, JSON.stringify(ot), ot.created_at || new Date().toISOString()]
+            [actionId, ot.id, JSON.stringify(payload), ot.created_at || new Date().toISOString()]
           );
         }
       } catch (selfHealErr) {
@@ -264,35 +313,14 @@ export class SyncService {
         const localBudgetRepo = new SqliteBudgetRepository();
         const localRecurringRepo = new SqliteRecurringRuleRepository();
         const localCategorizationRepo = new SqliteCategorizationRuleRepository();
-        const balanceUseCase = new CalculateAccountBalance(this.remoteTransactionRepo);
 
-      // 1. Descargar y sincronizar cuentas
-      const remoteAccounts = await withTimeout(this.remoteAccountRepo.getAll(), 6000, []);
+      // 1. Descargar y sincronizar cuentas (metadatos y bajas remotas sin sobrescribir saldos con fallbacks)
+      const remoteAccounts = await withTimeout(this.remoteAccountRepo.getAll(), 6000, null as any);
       if (remoteAccounts) {
-        if (remoteAccounts.length > 0) {
-          const accountsWithRealBalances = await Promise.all(
-            remoteAccounts.map(async (acc) => {
-              try {
-                const realBalance = await withTimeout(balanceUseCase.execute(acc, false), 5000, acc.initialBalance);
-                return {
-                  ...acc,
-                  currentBalance: realBalance,
-                };
-              } catch {
-                return {
-                  ...acc,
-                  currentBalance: acc.initialBalance,
-                };
-              }
-            })
-          );
-          await localAccountRepo.bulkSave(accountsWithRealBalances);
-        }
-
         // Reconciliación de cuentas locales huérfanas que no existan en Supabase
         try {
           const localAccounts = await localAccountRepo.getAll();
-          const remoteAccNames = new Set(remoteAccounts.map(ra => (ra.name || '').trim().toLowerCase()));
+          const remoteAccNames = new Set(remoteAccounts.map((ra: Account) => (ra.name || '').trim().toLowerCase()));
           for (const la of localAccounts) {
             const cleanAccName = (la.name || '').trim().toLowerCase();
             if (cleanAccName && !remoteAccNames.has(cleanAccName)) {
@@ -304,20 +332,22 @@ export class SyncService {
         } catch (accReconcileErr) {
           console.warn('[SyncService] Warning reconciling orphan accounts:', accReconcileErr);
         }
+
+        if (remoteAccounts.length > 0 && typeof (localAccountRepo as any).syncWithRemote === 'function') {
+          await localAccountRepo.syncWithRemote(remoteAccounts);
+        } else if (remoteAccounts.length > 0) {
+          await localAccountRepo.bulkSave(remoteAccounts);
+        }
       }
 
       // 2. Descargar y sincronizar categorías
       try {
-        const remoteCats = await withTimeout(this.remoteCategoryRepo.getAll(true), 3500, []);
+        const remoteCats = await withTimeout(this.remoteCategoryRepo.getAll(true), 3500, null as any);
         if (remoteCats) {
-          if (remoteCats.length > 0) {
-            await localCatRepo.bulkSave(remoteCats);
-          }
-
           // Reconciliación de categorías personalizadas locales huérfanas
           try {
             const localCats = await localCatRepo.getAll(true);
-            const remoteCatNames = new Set(remoteCats.map(rc => (rc.name || '').trim().toLowerCase()));
+            const remoteCatNames = new Set(remoteCats.map((rc: any) => (rc.name || '').trim().toLowerCase()));
             for (const lc of localCats) {
               const cleanCatName = (lc.name || '').trim().toLowerCase();
               if (!lc.isSystem && cleanCatName && !remoteCatNames.has(cleanCatName)) {
@@ -329,6 +359,12 @@ export class SyncService {
           } catch (catReconcileErr) {
             console.warn('[SyncService] Warning reconciling orphan categories:', catReconcileErr);
           }
+
+          if (remoteCats.length > 0 && typeof (localCatRepo as any).syncWithRemote === 'function') {
+            await localCatRepo.syncWithRemote(remoteCats);
+          } else if (remoteCats.length > 0) {
+            await localCatRepo.bulkSave(remoteCats);
+          }
         }
       } catch (catErr) {
         console.warn('[SyncService] Error syncing categories to local:', catErr);
@@ -336,16 +372,11 @@ export class SyncService {
 
       // 3. Descargar, sincronizar y reconciliar etiquetas bidireccionalmente
       try {
-        const remoteTags = await withTimeout(this.remoteTagRepo.getAll(), 3500, []);
+        const remoteTags = await withTimeout(this.remoteTagRepo.getAll(), 3500, null as any);
         if (remoteTags) {
-          if (remoteTags.length > 0) {
-            await localTagRepo.bulkSave(remoteTags);
-          }
-
           // Reconciliación bidireccional: detectar etiquetas locales que no existen en Supabase
-          // (ej. "Trabajo" creada localmente y omitida o limpiada de la cola) y subirlas a Supabase
           const localTags = await localTagRepo.getAll();
-          const remoteNamesLower = new Set(remoteTags.map(rt => (rt.name || '').trim().toLowerCase()));
+          const remoteNamesLower = new Set(remoteTags.map((rt: any) => (rt.name || '').trim().toLowerCase()));
 
           for (const localTag of localTags) {
             const cleanName = (localTag.name || '').trim().toLowerCase();
@@ -368,31 +399,98 @@ export class SyncService {
                   await db.runAsync('DELETE FROM transaction_tags WHERE tag_id = ?;', [localTag.id]);
                   await db.runAsync('UPDATE tags SET id = ? WHERE id = ?;', [uploaded.id, localTag.id]);
                 }
+                remoteTags.push(uploaded || localTag);
                 remoteNamesLower.add(cleanName);
               } catch (orphanErr) {
                 console.warn(`[SyncService] Warning uploading orphan tag ${localTag.name}:`, orphanErr);
               }
             }
           }
+
+          if (typeof (localTagRepo as any).syncWithRemote === 'function') {
+            await localTagRepo.syncWithRemote(remoteTags);
+          } else if (remoteTags.length > 0) {
+            await localTagRepo.bulkSave(remoteTags);
+          }
         }
       } catch (tagErr) {
         console.warn('[SyncService] Error syncing tags to local:', tagErr);
       }
 
-      // 4. Descargar y sincronizar reglas recurrentes (activas e inactivas para reflejar cancelaciones)
+      // 4. Descargar y sincronizar reglas recurrentes (activas e inactivas para reflejar cancelaciones y borrados)
       try {
-        const remoteRules = await withTimeout(this.remoteRecurringRuleRepo.getAll(), 3500, []);
-        if (remoteRules && remoteRules.length > 0) {
-          await localRecurringRepo.bulkSave(remoteRules);
+        const remoteRules = await withTimeout(this.remoteRecurringRuleRepo.getAll(), 3500, null as any);
+        if (remoteRules) {
+          if (typeof (localRecurringRepo as any).syncWithRemote === 'function') {
+            await localRecurringRepo.syncWithRemote(remoteRules);
+          } else if (remoteRules.length > 0) {
+            await localRecurringRepo.bulkSave(remoteRules);
+          }
         }
       } catch (ruleErr) {
         console.warn('[SyncService] Error syncing recurring rules to local:', ruleErr);
       }
 
-      // 5. Descargar y sincronizar transacciones mediante Delta Sync (cursor updated_at)
+      // 5. Propagar borrados remotos de transacciones vía audit_logs y ejecutar Delta Sync
       try {
         const db = LocalDatabase.getDb();
-        
+
+        // 5a. Propagación de DELETE remotos (ej. movimientos eliminados desde la Web)
+        try {
+          const auditMeta = await db.getFirstAsync<{ value: string }>(
+            "SELECT value FROM sync_metadata WHERE key = 'last_audit_sync_at';"
+          );
+          const lastAuditAt = auditMeta?.value;
+          const { supabase } = await import('../supabase/client');
+
+          let auditQuery = supabase
+            .from('audit_logs')
+            .select('entity_id, created_at')
+            .eq('action', 'DELETE')
+            .eq('entity_type', 'transactions')
+            .order('created_at', { ascending: true })
+            .limit(500);
+
+          if (lastAuditAt) {
+            auditQuery = auditQuery.gt('created_at', lastAuditAt);
+          }
+
+          const auditRes = await withTimeout(auditQuery, 4000, null as any);
+          const deletedLogs = auditRes?.data;
+          if (Array.isArray(deletedLogs) && deletedLogs.length > 0) {
+            for (const log of deletedLogs) {
+              if (log.entity_id) {
+                await db.runAsync(
+                  `DELETE FROM transaction_tags 
+                   WHERE transaction_id = ? 
+                     AND transaction_id NOT IN (SELECT record_id FROM sync_actions_queue WHERE table_name = 'transactions');`,
+                  [log.entity_id]
+                );
+                await db.runAsync(
+                  `DELETE FROM transactions 
+                   WHERE id = ? 
+                     AND id NOT IN (SELECT record_id FROM sync_actions_queue WHERE table_name = 'transactions');`,
+                  [log.entity_id]
+                );
+              }
+            }
+            const maxAuditAt = deletedLogs[deletedLogs.length - 1]?.created_at;
+            if (maxAuditAt) {
+              await db.runAsync(
+                "INSERT OR REPLACE INTO sync_metadata (key, value, updated_at) VALUES ('last_audit_sync_at', ?, ?);",
+                [maxAuditAt, new Date().toISOString()]
+              );
+            }
+          } else if (!lastAuditAt) {
+            await db.runAsync(
+              "INSERT OR REPLACE INTO sync_metadata (key, value, updated_at) VALUES ('last_audit_sync_at', ?, ?);",
+              [new Date().toISOString(), new Date().toISOString()]
+            );
+          }
+        } catch (auditErr) {
+          console.warn('[SyncService] Audit delete propagation skipped:', auditErr);
+        }
+
         // Verificar si la base de datos local de transacciones está vacía (bootstrap inicial o tras reinicio)
         let isLocalEmpty = false;
         try {
@@ -425,12 +523,11 @@ export class SyncService {
         const filters: any = {};
         if (lastSyncedAt) {
           filters.updatedAfter = lastSyncedAt;
-          filters.limit = 1000;
         }
 
         const remoteTransactions: Transaction[] | null = await withTimeout(
           this.remoteTransactionRepo.getAll(filters),
-          15000,
+          20000,
           null as any
         );
 
@@ -478,30 +575,20 @@ export class SyncService {
         console.warn('[SyncService] Error syncing pending transactions to local:', pendingErr);
       }
 
-      // 6. Descargar y sincronizar presupuestos (Ventana de 3 meses: anterior, actual y siguiente)
+      // 6. Descargar y sincronizar presupuestos completos (con reconciliación de borrados)
       try {
-        const now = new Date();
-        const currentYear = now.getFullYear();
-        const currentMonth = now.getMonth() + 1;
-
-        const monthsToSync = [
-          currentMonth === 1 ? { y: currentYear - 1, m: 12 } : { y: currentYear, m: currentMonth - 1 },
-          { y: currentYear, m: currentMonth },
-          currentMonth === 12 ? { y: currentYear + 1, m: 1 } : { y: currentYear, m: currentMonth + 1 },
-        ];
-
-        for (const target of monthsToSync) {
-          try {
-            const remoteBudgets = await withTimeout(
-              this.remoteBudgetRepo.getByMonth(target.y, target.m),
-              3500,
-              []
-            );
-            if (remoteBudgets && remoteBudgets.length > 0) {
-              await localBudgetRepo.bulkSave(remoteBudgets);
-            }
-          } catch (mErr) {
-            console.warn(`[SyncService] Error syncing budgets for ${target.y}-${target.m}:`, mErr);
+        const remoteBudgets = await withTimeout(
+          typeof (this.remoteBudgetRepo as any).getAll === 'function'
+            ? (this.remoteBudgetRepo as any).getAll()
+            : Promise.resolve(null),
+          5000,
+          null as any
+        );
+        if (remoteBudgets && Array.isArray(remoteBudgets)) {
+          if (typeof (localBudgetRepo as any).syncWithRemote === 'function') {
+            await (localBudgetRepo as any).syncWithRemote(remoteBudgets);
+          } else if (remoteBudgets.length > 0) {
+            await localBudgetRepo.bulkSave(remoteBudgets);
           }
         }
       } catch (budgetErr) {
@@ -513,13 +600,26 @@ export class SyncService {
         const remoteRules = await withTimeout(
           this.remoteCategorizationRepo.getAll(),
           3500,
-          []
+          null as any
         );
-        if (remoteRules && remoteRules.length > 0) {
-          await localCategorizationRepo.bulkSave(remoteRules);
+        if (remoteRules && Array.isArray(remoteRules)) {
+          if (typeof (localCategorizationRepo as any).syncWithRemote === 'function') {
+            await (localCategorizationRepo as any).syncWithRemote(remoteRules);
+          } else if (remoteRules.length > 0) {
+            await localCategorizationRepo.bulkSave(remoteRules);
+          }
         }
       } catch (ruleErr) {
         console.warn('[SyncService] Error syncing categorization rules to local:', ruleErr);
+      }
+
+      // 8. Recálculo atómico de saldos en una sola pasada al finalizar toda la réplica
+      try {
+        if (typeof (localAccountRepo as any).recalculateAll === 'function') {
+          await (localAccountRepo as any).recalculateAll();
+        }
+      } catch (balErr) {
+        console.warn('[SyncService] Error recalculating local balances after sync:', balErr);
       }
 
       console.log('[SyncService] Cloud to local sync completed successfully.');
@@ -533,6 +633,7 @@ export class SyncService {
       } catch (metaErr) {
         console.warn('[SyncService] Error saving last_successful_sync_at metadata:', metaErr);
       }
+      this.notifyListeners();
     } catch (err) {
       console.warn('[SyncService] syncCloudToLocal warning:', err);
     } finally {
@@ -624,56 +725,23 @@ export class SyncService {
     }
 
     try {
+      await this.fullSync();
+
       const localAccountRepo = new SqliteAccountRepository();
       const localTxRepo = new SqliteTransactionRepository();
-      const balanceUseCase = new CalculateAccountBalance(this.remoteTransactionRepo);
-
-      // 1. Obtener cuentas de la nube
-      const remoteAccounts = await withTimeout(this.remoteAccountRepo.getAll(), 3500);
-      if (!remoteAccounts || remoteAccounts.length === 0) {
-        return null;
-      }
-
-      // 2. Calcular saldos reales con timeout seguro
-      const accountsWithRealBalances = await Promise.all(
-        remoteAccounts.map(async (acc) => {
-          try {
-            const realBalance = await withTimeout(balanceUseCase.execute(acc, false), 3500, acc.initialBalance);
-            return {
-              ...acc,
-              currentBalance: realBalance,
-            };
-          } catch {
-            return acc;
-          }
-        })
-      );
-
-      // 3. Guardar cuentas con sus saldos actualizados en SQLite (current_balance)
-      await localAccountRepo.bulkSave(accountsWithRealBalances);
-
-      // 4. Descargar transacciones confirmadas del mes seleccionado
       const lastDay = new Date(year, month, 0).getDate();
       const monthStr = String(month).padStart(2, '0');
       const startDate = `${year}-${monthStr}-01`;
       const endDate = `${year}-${monthStr}-${String(lastDay).padStart(2, '0')}`;
 
-      const remoteTransactions = await withTimeout(
-        this.remoteTransactionRepo.getAll({
-          startDate,
-          endDate,
-          status: 'confirmed',
-        }),
-        3500
-      );
-
-      if (remoteTransactions && remoteTransactions.length > 0) {
-        await localTxRepo.bulkSave(remoteTransactions);
-      }
+      const [accounts, monthTransactions] = await Promise.all([
+        localAccountRepo.getAll(),
+        localTxRepo.getAll({ startDate, endDate, status: 'confirmed' }),
+      ]);
 
       return {
-        accounts: accountsWithRealBalances,
-        monthTransactions: remoteTransactions || [],
+        accounts,
+        monthTransactions,
       };
     } catch (err) {
       console.warn('[SyncService] syncDashboardData warning:', err);

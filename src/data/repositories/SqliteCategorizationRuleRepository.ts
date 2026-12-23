@@ -151,6 +151,27 @@ export class SqliteCategorizationRuleRepository implements CategorizationRuleRep
     }
   }
 
+  async syncWithRemote(remoteRules: CategorizationRule[]): Promise<void> {
+    const db = this.getDb();
+    await this.bulkSave(remoteRules);
+
+    const remoteIds = remoteRules.map(r => r.id);
+    if (remoteIds.length > 0) {
+      const placeholders = remoteIds.map(() => '?').join(',');
+      await db.runAsync(
+        `DELETE FROM auto_categorization_rules
+         WHERE id NOT IN (${placeholders})
+           AND id NOT IN (SELECT record_id FROM sync_actions_queue WHERE table_name = 'auto_categorization_rules');`,
+        remoteIds
+      );
+    } else {
+      await db.runAsync(
+        `DELETE FROM auto_categorization_rules
+         WHERE id NOT IN (SELECT record_id FROM sync_actions_queue WHERE table_name = 'auto_categorization_rules');`
+      );
+    }
+  }
+
   public toDomain(row: any): CategorizationRule {
     return {
       id: row.id,

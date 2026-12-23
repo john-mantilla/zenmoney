@@ -159,6 +159,23 @@ export class SqliteCategoryRepository implements CategoryRepository {
     }
   }
 
+  async syncWithRemote(remoteCategories: Category[]): Promise<void> {
+    const db = this.getDb();
+    await this.bulkSave(remoteCategories);
+
+    const remoteIds = remoteCategories.map(c => c.id);
+    if (remoteIds.length > 0) {
+      const placeholders = remoteIds.map(() => '?').join(',');
+      await db.runAsync(
+        `DELETE FROM categories
+         WHERE is_system = 0
+           AND id NOT IN (${placeholders})
+           AND id NOT IN (SELECT record_id FROM sync_actions_queue WHERE table_name = 'categories');`,
+        remoteIds
+      );
+    }
+  }
+
   async getUnsynced(): Promise<Category[]> {
     const db = this.getDb();
     const rows = await db.getAllAsync<any>(

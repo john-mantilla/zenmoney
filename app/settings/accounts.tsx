@@ -9,8 +9,9 @@ import { useRouter, useFocusEffect } from 'expo-router';
 import * as ImagePicker from 'expo-image-picker';
 import { useAppTheme } from '@/src/presentation/theme';
 import { HybridAccountRepository } from '@/src/data/repositories/HybridAccountRepository';
-import { SupabaseRecurringRuleRepository } from '@/src/data/repositories/SupabaseRecurringRuleRepository';
+import { HybridRecurringRuleRepository } from '@/src/data/repositories/HybridRecurringRuleRepository';
 import { HybridTransactionRepository } from '@/src/data/repositories/HybridTransactionRepository';
+import { SyncService } from '@/src/infrastructure/services/SyncService';
 import { GenerateRecurringInstances } from '@/src/domain/usecases/GenerateRecurringInstances';
 import { Account, AccountType } from '@/src/domain/entities/Account';
 import { RecurringRule } from '@/src/domain/entities/RecurringRule';
@@ -57,7 +58,7 @@ export default function SettingsAccountsScreen() {
   const [isPrivate, setIsPrivate] = useState(false);
 
   const accountRepo = new HybridAccountRepository();
-  const recurrenceRepo = new SupabaseRecurringRuleRepository();
+  const recurrenceRepo = new HybridRecurringRuleRepository();
   const transactionRepo = new HybridTransactionRepository();
 
   // Calcula la próxima fecha (hoy o futura) en que cae el día de pago elegido, para que
@@ -80,24 +81,16 @@ export default function SettingsAccountsScreen() {
   };
 
   const loadData = async () => {
-    // 1. Cargar local de inmediato (< 5ms)
     try {
-      const localAccounts = await accountRepo.getAll(true);
-      if (localAccounts.length > 0) {
-        setAccounts(localAccounts);
-        setLoading(false);
-      }
-    } catch {}
-
-    try {
-      const loadedAccounts = await accountRepo.getAll(false);
-      setAccounts(loadedAccounts);
-
-      const loadedRules = await recurrenceRepo.getAllActive();
+      const [localAccounts, loadedRules] = await Promise.all([
+        accountRepo.getAll(true),
+        recurrenceRepo.getAllActive(true),
+      ]);
+      setAccounts(localAccounts);
       setRecurringRules(loadedRules);
 
-      if (loadedAccounts.length > 0 && !installmentSourceAccountId) {
-        const mainAhorros = loadedAccounts.find(a => a.type === 'bank') || loadedAccounts[0];
+      if (localAccounts.length > 0 && !installmentSourceAccountId) {
+        const mainAhorros = localAccounts.find(a => a.type === 'bank') || localAccounts[0];
         setInstallmentSourceAccountId(mainAhorros.id);
       }
     } catch (err) {
@@ -110,6 +103,11 @@ export default function SettingsAccountsScreen() {
   useFocusEffect(
     useCallback(() => {
       loadData();
+      SyncService.fullSync().catch(() => {});
+      const unsubscribe = SyncService.subscribe(() => {
+        loadData();
+      });
+      return unsubscribe;
     }, [])
   );
 

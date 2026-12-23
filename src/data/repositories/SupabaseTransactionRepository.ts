@@ -27,73 +27,99 @@ export class SupabaseTransactionRepository implements TransactionRepository {
   }
 
   async getAll(filters?: TransactionFilters): Promise<Transaction[]> {
-    let query = supabase.from('transactions').select('*, tags(*)');
+    const buildBaseQuery = () => {
+      let query = supabase.from('transactions').select('*, tags(*)');
 
-    if (filters) {
-      if (filters.accountId) {
-        query = query.or(`account_id.eq.${filters.accountId},transfer_to_account_id.eq.${filters.accountId}`);
-      }
-      if (filters.categoryId) {
-        query = query.eq('category_id', filters.categoryId);
-      }
-      if (filters.type) {
-        query = query.eq('type', filters.type);
-      }
-      if (filters.status) {
-        query = query.eq('status', filters.status);
-      }
-      if (filters.inputMethod) {
-        query = query.eq('input_method', filters.inputMethod);
-      }
-      if (filters.recurringRuleId) {
-        query = query.eq('recurring_rule_id', filters.recurringRuleId);
-      }
-      if (filters.startDate) {
-        query = query.gte('transaction_date', filters.startDate);
-      }
-      if (filters.endDate) {
-        query = query.lte('transaction_date', filters.endDate);
-      }
-      if (filters.updatedAfter) {
-        query = query.gt('updated_at', filters.updatedAfter);
-      }
-      if (filters.search && filters.search.trim()) {
-        const term = `%${filters.search.trim()}%`;
-        query = query.or(`description.ilike.${term},merchant_name.ilike.${term}`);
-      }
-      if (filters.tagIds && filters.tagIds.length > 0) {
-        // PostgREST filtering on joined tables can be complex, but for many-to-many 
-        // it's easier to filter if the tag is contained in the joined tags array,
-        // However, a simpler way is filtering via inner join if supported, or just let the client filter if needed.
-        // For now, we will leave it as is and maybe filter on the client if it's too complex.
-        // Or query `transaction_tags` separately.
-      }
-      
-      // Orden por defecto: fecha de transacción descendente
-      query = query.order('transaction_date', { ascending: false });
-      query = query.order('created_at', { ascending: false });
+      if (filters) {
+        if (filters.accountId) {
+          query = query.or(`account_id.eq.${filters.accountId},transfer_to_account_id.eq.${filters.accountId}`);
+        }
+        if (filters.categoryId) {
+          query = query.eq('category_id', filters.categoryId);
+        }
+        if (filters.type) {
+          query = query.eq('type', filters.type);
+        }
+        if (filters.status) {
+          query = query.eq('status', filters.status);
+        }
+        if (filters.inputMethod) {
+          query = query.eq('input_method', filters.inputMethod);
+        }
+        if (filters.recurringRuleId) {
+          query = query.eq('recurring_rule_id', filters.recurringRuleId);
+        }
+        if (filters.startDate) {
+          query = query.gte('transaction_date', filters.startDate);
+        }
+        if (filters.endDate) {
+          query = query.lte('transaction_date', filters.endDate);
+        }
+        if (filters.updatedAfter) {
+          query = query.gt('updated_at', filters.updatedAfter);
+        }
+        if (filters.search && filters.search.trim()) {
+          const term = `%${filters.search.trim()}%`;
+          query = query.or(`description.ilike.${term},merchant_name.ilike.${term}`);
+        }
 
+        // Orden por defecto: fecha de transacción descendente
+        query = query.order('transaction_date', { ascending: false });
+        query = query.order('created_at', { ascending: false });
+      } else {
+        query = query.order('transaction_date', { ascending: false });
+        query = query.order('created_at', { ascending: false });
+      }
+
+      return query;
+    };
+
+    // Si se especificó offset o limit explícito, ejecutar una sola consulta acotada
+    if (filters && (filters.offset !== undefined || filters.limit !== undefined)) {
+      let query = buildBaseQuery();
       if (filters.offset !== undefined) {
         query = query.range(filters.offset, (filters.offset + (filters.limit || 20) - 1));
       } else if (filters.limit !== undefined) {
         query = query.limit(filters.limit);
       }
-    } else {
-      query = query.order('transaction_date', { ascending: false });
+
+      const { data, error } = await query;
+      if (error) {
+        console.error('[SupabaseTransactionRepository] Error fetching transactions:', error);
+        return [];
+      }
+      return (data || []).map(Mapper.toDomainTransaction);
     }
 
-    const { data, error } = await query;
+    // Sin límite explícito: paginar en lotes de 1000 para evitar el truncamiento silencioso de PostgREST
+    const PAGE_SIZE = 1000;
+    const MAX_PAGES = 20; // Límite de seguridad (20,000 filas)
+    const allRows: any[] = [];
 
-    if (error) {
-      console.error('[SupabaseTransactionRepository] Error fetching transactions:', error);
-      return [];
+    for (let page = 0; page < MAX_PAGES; page++) {
+      const from = page * PAGE_SIZE;
+      const to = from + PAGE_SIZE - 1;
+      const baseQuery = buildBaseQuery();
+      const hasRange = typeof (baseQuery as any).range === 'function';
+      const { data, error } = hasRange
+        ? await (baseQuery as any).range(from, to)
+        : await baseQuery;
+
+      if (error) {
+        console.error('[SupabaseTransactionRepository] Error fetching transactions page:', error);
+        break;
+      }
+      if (!data || data.length === 0) {
+        break;
+      }
+
+      allRows.push(...data);
+      if (!hasRange || data.length < PAGE_SIZE) {
+        break;
+      }
     }
 
-    if (!data) {
-      return [];
-    }
-
-    return data.map(Mapper.toDomainTransaction);
+    return allRows.map(Mapper.toDomainTransaction);
   }
 
   async create(input: CreateTransactionInput): Promise<Transaction> {

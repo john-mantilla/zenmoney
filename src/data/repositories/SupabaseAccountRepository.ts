@@ -58,7 +58,7 @@ export class SupabaseAccountRepository implements AccountRepository {
     }
 
     // 2. Preparar el registro para la DB
-    const dbAccount = {
+    const dbAccount: Record<string, any> = {
       ...(input.id && { id: input.id }),
       family_group_id: profile.family_group_id,
       owner_user_id: profile.id,
@@ -68,13 +68,34 @@ export class SupabaseAccountRepository implements AccountRepository {
       currency: input.currency || 'COP',
       is_active: true,
       is_private: input.isPrivate || false,
+      ...(input.closingDay !== undefined && { closing_day: input.closingDay }),
+      ...(input.paymentDay !== undefined && { payment_day: input.paymentDay }),
+      ...(input.color && { color: input.color }),
+      ...(input.icon && { icon: input.icon }),
     };
 
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('accounts')
       .insert(dbAccount)
       .select('*')
       .single();
+
+    // Fallback de retrocompatibilidad si la migración 00020 aún no se ha aplicado en remoto
+    if (error && (error.code === 'PGRST204' || error.message?.includes('column') || error.message?.includes('schema cache'))) {
+      const fallbackAccount = { ...dbAccount };
+      delete fallbackAccount.closing_day;
+      delete fallbackAccount.payment_day;
+      delete fallbackAccount.color;
+      delete fallbackAccount.icon;
+
+      const retry = await supabase
+        .from('accounts')
+        .insert(fallbackAccount)
+        .select('*')
+        .single();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error || !data) {
       throw new Error(`Error al crear la cuenta: ${error?.message}`);
@@ -86,12 +107,29 @@ export class SupabaseAccountRepository implements AccountRepository {
   async update(id: string, data: Partial<CreateAccountInput>): Promise<Account> {
     const dbData = Mapper.toDbAccount(data);
 
-    const { data: updated, error } = await supabase
+    let { data: updated, error } = await supabase
       .from('accounts')
       .update(dbData)
       .eq('id', id)
       .select('*')
       .single();
+
+    if (error && (error.code === 'PGRST204' || error.message?.includes('column') || error.message?.includes('schema cache'))) {
+      const fallbackData = { ...dbData };
+      delete fallbackData.closing_day;
+      delete fallbackData.payment_day;
+      delete fallbackData.color;
+      delete fallbackData.icon;
+
+      const retry = await supabase
+        .from('accounts')
+        .update(fallbackData)
+        .eq('id', id)
+        .select('*')
+        .single();
+      updated = retry.data;
+      error = retry.error;
+    }
 
     if (error || !updated) {
       throw new Error(`Error al actualizar la cuenta: ${error?.message}`);

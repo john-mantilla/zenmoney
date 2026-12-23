@@ -179,11 +179,19 @@ export class SqliteTagRepository implements TagRepository {
 
   async syncWithRemote(remoteTags: Tag[]): Promise<void> {
     const db = this.getDb();
-    const remoteIds = remoteTags.map(t => `'${t.id}'`).join(',');
+    const remoteIds = remoteTags.map(t => t.id);
     if (remoteIds.length > 0) {
-      await db.runAsync(`DELETE FROM tags WHERE id NOT IN (${remoteIds});`);
+      const placeholders = remoteIds.map(() => '?').join(',');
+      await db.runAsync(
+        `DELETE FROM tags 
+         WHERE id NOT IN (${placeholders})
+           AND id NOT IN (SELECT record_id FROM sync_actions_queue WHERE table_name = 'tags');`,
+        remoteIds
+      );
     } else {
-      await db.runAsync('DELETE FROM tags;');
+      await db.runAsync(
+        `DELETE FROM tags WHERE id NOT IN (SELECT record_id FROM sync_actions_queue WHERE table_name = 'tags');`
+      );
     }
     await this.bulkSave(remoteTags);
   }

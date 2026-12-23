@@ -189,7 +189,7 @@ export default function DashboardScreen() {
   const lastLoadedYearRef = useRef<number | null>(null);
   const isBackgroundSyncingRef = useRef<boolean>(false);
 
-  const loadData = async (force = false) => {
+  const loadData = async (force = false, skipBackgroundSync = false) => {
     const isNewTimeframe = selectedMonth !== lastLoadedMonthRef.current || selectedYear !== lastLoadedYearRef.current;
     
     if (!force && !isNewTimeframe && Date.now() - lastLoadRef.current < 15000) {
@@ -393,7 +393,7 @@ export default function DashboardScreen() {
 
     // 2. SINCRONIZACIÓN EN SEGUNDO PLANO (Non-Blocking)
     // Si el dispositivo está online, sincroniza en background sin perturbar la interfaz ni alterar saldos bruscamente
-    if (!isBackgroundSyncingRef.current) {
+    if (!skipBackgroundSync && !isBackgroundSyncingRef.current) {
       isBackgroundSyncingRef.current = true;
       isOnlineFast().then((isOnline) => {
         if (isOnline) {
@@ -423,12 +423,21 @@ export default function DashboardScreen() {
     BillAlertService.scheduleBillAlerts().catch(() => {});
   }, []);
 
-  // Recargar datos automáticamente cuando la pestaña gana foco
+  // Recargar datos automáticamente cuando la pestaña gana foco o llega una actualización Realtime
   useFocusEffect(
     useCallback(() => {
       loadData();
     }, [selectedYear, selectedMonth])
   );
+
+  useEffect(() => {
+    const unsubscribe = SyncService.subscribe(() => {
+      if (!isBackgroundSyncingRef.current) {
+        loadData(true, true).catch(() => {});
+      }
+    });
+    return unsubscribe;
+  }, [selectedYear, selectedMonth]);
 
   const onRefresh = () => {
     setRefreshing(true);

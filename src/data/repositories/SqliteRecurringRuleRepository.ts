@@ -244,6 +244,27 @@ export class SqliteRecurringRuleRepository implements RecurringRuleRepository {
     }
   }
 
+  async syncWithRemote(remoteRules: RecurringRule[]): Promise<void> {
+    const db = this.getDb();
+    await this.bulkSave(remoteRules);
+
+    const remoteIds = remoteRules.map(r => r.id);
+    if (remoteIds.length > 0) {
+      const placeholders = remoteIds.map(() => '?').join(',');
+      await db.runAsync(
+        `DELETE FROM recurring_rules
+         WHERE id NOT IN (${placeholders})
+           AND id NOT IN (SELECT record_id FROM sync_actions_queue WHERE table_name = 'recurring_rules');`,
+        remoteIds
+      );
+    } else {
+      await db.runAsync(
+        `DELETE FROM recurring_rules
+         WHERE id NOT IN (SELECT record_id FROM sync_actions_queue WHERE table_name = 'recurring_rules');`
+      );
+    }
+  }
+
   async getUnsynced(): Promise<RecurringRule[]> {
     const db = this.getDb();
     const rows = await db.getAllAsync<any>(

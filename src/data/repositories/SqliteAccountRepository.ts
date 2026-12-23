@@ -275,6 +275,14 @@ export class SqliteAccountRepository implements AccountRepository {
     }
   }
 
+  async recalculateAll(): Promise<void> {
+    const db = this.getDb();
+    const rows = await db.getAllAsync<{ id: string }>('SELECT id FROM accounts;');
+    if (Array.isArray(rows) && rows.length > 0) {
+      await this.recalculateBalances(rows.map(r => r.id));
+    }
+  }
+
   async syncWithRemote(remoteAccounts: Account[]): Promise<void> {
     const db = this.getDb();
     await this.bulkSave(remoteAccounts);
@@ -283,7 +291,9 @@ export class SqliteAccountRepository implements AccountRepository {
     if (remoteIds.length > 0) {
       const placeholders = remoteIds.map(() => '?').join(',');
       await db.runAsync(
-        `DELETE FROM accounts WHERE id NOT IN (${placeholders});`,
+        `DELETE FROM accounts 
+         WHERE id NOT IN (${placeholders})
+           AND id NOT IN (SELECT record_id FROM sync_actions_queue WHERE table_name = 'accounts');`,
         remoteIds
       );
     }
