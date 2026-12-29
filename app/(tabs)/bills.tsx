@@ -125,9 +125,9 @@ export default function BillsScreen() {
   const lastLoadRef = useRef<number>(0);
   const lastLoadedMonthRef = useRef<number | null>(null);
   const lastLoadedYearRef = useRef<number | null>(null);
-  const isRevalidatingRef = useRef<boolean>(false);
+  const isBackgroundSyncingRef = useRef<boolean>(false);
 
-  const loadData = async (force = false) => {
+  const loadData = async (force = false, skipBackgroundSync = false) => {
     const isNewTimeframe = currentMonth !== lastLoadedMonthRef.current || currentYear !== lastLoadedYearRef.current;
     if (!force && !isNewTimeframe && Date.now() - lastLoadRef.current < 5000) {
       return;
@@ -322,40 +322,35 @@ export default function BillsScreen() {
     };
 
     // 1. CARGA INMEDIATA LOCAL-FIRST (Zero Latency)
-    let hasLocalData = false;
     try {
       await executeFetch(true);
-      hasLocalData = true;
-      setIsLoading(false);
     } catch (localErr) {
       console.warn('[Bills Local Load Error]', localErr);
+    } finally {
+      setIsLoading(false);
+      setRefreshing(false);
     }
 
-    if (!hasLocalData) {
-      setIsLoading(true);
-    }
-
-    // 2. REVALIDACIÓN SILENCIOSA EN SEGUNDO PLANO (Stale-While-Revalidate)
-    if (!isRevalidatingRef.current) {
-      isRevalidatingRef.current = true;
+    // 2. SINCRONIZACIÓN COMPLETA EN SEGUNDO PLANO (Vía SyncService deduplicado)
+    if (!skipBackgroundSync && !isBackgroundSyncingRef.current) {
+      isBackgroundSyncingRef.current = true;
       isOnlineFast().then((isOnline) => {
         if (isOnline) {
-          executeFetch(false).catch((err) => {
-            console.error('[Bills Revalidation Error]:', err);
-          }).finally(() => {
-            isRevalidatingRef.current = false;
-            setIsLoading(false);
-            setRefreshing(false);
-          });
+          SyncService.fullSync()
+            .then(() => {
+              executeFetch(true).catch(() => {});
+            })
+            .catch((err) => {
+              console.warn('[Bills Background Sync Warning]:', err);
+            })
+            .finally(() => {
+              isBackgroundSyncingRef.current = false;
+            });
         } else {
-          isRevalidatingRef.current = false;
-          setIsLoading(false);
-          setRefreshing(false);
+          isBackgroundSyncingRef.current = false;
         }
       }).catch(() => {
-        isRevalidatingRef.current = false;
-        setIsLoading(false);
-        setRefreshing(false);
+        isBackgroundSyncingRef.current = false;
       });
     }
   };
@@ -366,12 +361,21 @@ export default function BillsScreen() {
     }, [currentYear, currentMonth])
   );
 
+  useEffect(() => {
+    const unsubscribe = SyncService.subscribe(() => {
+      if (!isBackgroundSyncingRef.current) {
+        loadData(true, true).catch(() => {});
+      }
+    });
+    return unsubscribe;
+  }, [currentYear, currentMonth]);
+
   const onRefresh = () => {
     setRefreshing(true);
     SyncService.fullSync()
       .catch(() => {})
       .finally(async () => {
-        await loadData(true);
+        await loadData(true, true);
         setRefreshing(false);
       });
   };

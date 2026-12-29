@@ -533,6 +533,13 @@ export default function BudgetsScreen() {
     }, [selectedYear, selectedMonth])
   );
 
+  useEffect(() => {
+    const unsubscribe = SyncService.subscribe(() => {
+      loadData();
+    });
+    return unsubscribe;
+  }, [selectedYear, selectedMonth]);
+
   const onRefresh = () => {
     setRefreshing(true);
     SyncService.fullSync()

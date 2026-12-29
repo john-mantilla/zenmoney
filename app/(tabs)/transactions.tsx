@@ -262,6 +262,14 @@ export default function TransactionsScreen() {
     }, [selectedYear, selectedMonth])
   );
 
+  useEffect(() => {
+    const unsubscribe = SyncService.subscribe(() => {
+      allHistoricalLoadedRef.current = false;
+      loadData(true);
+    });
+    return unsubscribe;
+  }, [selectedYear, selectedMonth]);
+
   // Filtrado reactivo con Motor de Búsqueda Inteligente Histórico
   useEffect(() => {
     const isSearching = searchQuery.trim().length > 0;

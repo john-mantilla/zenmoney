@@ -494,7 +494,7 @@ export class SqliteTransactionRepository implements TransactionRepository {
     if (remoteIds.length > 0) {
       const placeholders = remoteIds.map(() => '?').join(',');
       query += ` AND id NOT IN (${placeholders})`;
-      await db.runAsync(query, params);
+      await db.runAsync(query, [...params, ...remoteIds]);
     } else {
       await db.runAsync(query, params);
     }

@@ -21,7 +21,7 @@ import {
 import { Stack, useRouter, useSegments } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { PaperProvider } from 'react-native-paper';
-import { useColorScheme, ActivityIndicator, View, StyleSheet, Platform, LogBox } from 'react-native';
+import { useColorScheme, ActivityIndicator, View, StyleSheet, Platform, LogBox, AppState } from 'react-native';
 import * as QuickActions from 'expo-quick-actions';
 import { useQuickActionRouting } from 'expo-quick-actions/router';
 import { useAuthStore } from '@/src/infrastructure/auth/authStore';
@@ -180,9 +180,19 @@ function RootLayoutNav() {
       });
     }, 5 * 60 * 1000);
 
+    // Al volver de segundo plano en Android/iOS, sincronizar inmediatamente para no mostrar caché viejo
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active' && Platform.OS !== 'web') {
+        SyncService.fullSync().catch(err => {
+          console.warn('[AppState] Full sync on resume failed:', err);
+        });
+      }
+    });
+
     return () => {
       unsubscribe();
       clearInterval(interval);
+      appStateSub.remove();
     };
   }, []);
 

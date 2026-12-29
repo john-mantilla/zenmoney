@@ -130,4 +130,16 @@ describe('SqliteTransactionRepository — Soporte de Etiquetas (Tags)', () => {
       ['tx-para-borrar']
     );
   });
+
+  it('reconcilePendingTransactions pasa todos los remoteIds como parámetros al limpiar facturas pendientes eliminadas', async () => {
+    await transactionRepo.reconcilePendingTransactions([
+      { id: 'bill-1' } as any,
+      { id: 'bill-2' } as any,
+    ]);
+
+    expect(mockDb.runAsync).toHaveBeenCalledWith(
+      expect.stringContaining('AND id NOT IN (?,?)'),
+      ['bill-1', 'bill-2']
+    );
+  });
 });
