@@ -86,7 +86,7 @@ export class SupabaseTransactionRepository implements TransactionRepository {
       const { data, error } = await query;
       if (error) {
         console.error('[SupabaseTransactionRepository] Error fetching transactions:', error);
-        return [];
+        throw new Error(error.message || 'Error fetching transactions');
       }
       return (data || []).map(Mapper.toDomainTransaction);
     }
@@ -107,7 +107,7 @@ export class SupabaseTransactionRepository implements TransactionRepository {
 
       if (error) {
         console.error('[SupabaseTransactionRepository] Error fetching transactions page:', error);
-        break;
+        throw new Error(error.message || 'Error fetching transactions page');
       }
       if (!data || data.length === 0) {
         break;

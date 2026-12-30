@@ -177,4 +177,17 @@ describe('SupabaseTransactionRepository — Pruebas de Integración con Mock de 
     expect(created.createdByUserId).toBe('profile-usr-7');
     expect(created.amount).toBe(120);
   });
+
+  it('lanza error cuando Supabase falla en getAll para evitar reconciliaciones vacías destructivas', async () => {
+    const mockQueryBuilder: any = {
+      select: vi.fn().mockReturnThis(),
+      eq: vi.fn().mockReturnThis(),
+      order: vi.fn().mockReturnThis(),
+      then: (resolve: any) => resolve({ data: null, error: { message: 'JWT expired' } }),
+    };
+
+    (supabase.from as any).mockReturnValue(mockQueryBuilder);
+
+    await expect(repository.getAll({ status: 'pending' })).rejects.toThrow('JWT expired');
+  });
 });
