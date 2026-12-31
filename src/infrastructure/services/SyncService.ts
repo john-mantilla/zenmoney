@@ -259,18 +259,19 @@ export class SyncService {
             (actionErr?.status >= 500 && actionErr?.status < 600);
 
           if (!isRetryableError) {
-            // Error no transitorio (ej. validación fatal de datos).
+            // Error no transitorio (ej. RLS o validación fatal de datos).
             // Se remueve de la cola para evitar que una sola acción bloquee permanentemente la sincronización.
             console.warn(`[SyncService] Removing non-transient action ${action.id} from queue:`, actionErr?.message);
             await db.runAsync('DELETE FROM sync_actions_queue WHERE id = ?;', [action.id]);
-            // Solo marcar como synced si fue un duplicado (ya existía en el servidor)
             const isDuplicate = msg.includes('duplicate') || msg.includes('already exists') || msg.includes('23505');
-            if (isDuplicate) {
-              try {
-                await db.runAsync(`UPDATE ${action.table_name} SET synced = 1 WHERE id = ?;`, [action.record_id]);
-              } catch {
-                // ignore
-              }
+            try {
+              // Marcar 1 si ya existía en servidor, o -1 si falló permanentemente (evita bucle infinito de auto-sanación)
+              await db.runAsync(
+                `UPDATE ${action.table_name} SET synced = ? WHERE id = ?;`,
+                [isDuplicate ? 1 : -1, action.record_id]
+              );
+            } catch {
+              // ignore
             }
           } else {
             console.warn(`[SyncService] Transient/auth error encountered (${actionErr?.message}). Action ${action.id} remains in queue.`);
