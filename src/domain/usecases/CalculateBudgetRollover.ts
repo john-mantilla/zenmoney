@@ -31,8 +31,17 @@ export class CalculateBudgetRollover {
     pastMonthBudget?: Budget | null;
     pastMonthExpenses: Transaction[];
     categories?: Category[];
+    targetMonth?: number; // 1-12 (opcional para evaluar corte anual en enero)
+    resetRolloverOnYearStart?: boolean;
   }): BudgetRolloverResult {
-    const { budget, pastMonthBudget, pastMonthExpenses, categories = [] } = params;
+    const {
+      budget,
+      pastMonthBudget,
+      pastMonthExpenses,
+      categories = [],
+      targetMonth,
+      resetRolloverOnYearStart = false,
+    } = params;
 
     const baseLimit = Number(budget.amountLimit) || 0;
 
@@ -40,6 +49,17 @@ export class CalculateBudgetRollover {
     if (!budget.hasRollover) {
       return {
         hasRollover: false,
+        baseLimit,
+        rolloverAmount: 0,
+        effectiveLimit: baseLimit,
+      };
+    }
+
+    // Corte de vigencia anual: si el usuario eligió reiniciar el rollover al iniciar enero
+    const effectiveMonth = targetMonth ?? budget.month;
+    if (resetRolloverOnYearStart && effectiveMonth === 1) {
+      return {
+        hasRollover: true,
         baseLimit,
         rolloverAmount: 0,
         effectiveLimit: baseLimit,

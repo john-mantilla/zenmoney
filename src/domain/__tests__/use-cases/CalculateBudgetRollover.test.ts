@@ -170,4 +170,32 @@ describe('CalculateBudgetRollover', () => {
     expect(result.rolloverAmount).toBe(0);
     expect(result.effectiveLimit).toBe(100000);
   });
+
+  it('reinicia el rollover a $0 en enero cuando resetRolloverOnYearStart es true', () => {
+    const pastExpenses = [makeExpense(40000, '2026-12-15')]; // Sobró $60.000 en dic
+
+    const resultReset = CalculateBudgetRollover.execute({
+      budget: mockBudgetOct,
+      pastMonthBudget: mockBudgetSep,
+      pastMonthExpenses: pastExpenses,
+      targetMonth: 1,
+      resetRolloverOnYearStart: true,
+    });
+
+    expect(resultReset.hasRollover).toBe(true);
+    expect(resultReset.rolloverAmount).toBe(0);
+    expect(resultReset.effectiveLimit).toBe(100000);
+
+    // En febrero (mes 2) sí arrastra normalmente aunque la preferencia anual esté activa
+    const resultFeb = CalculateBudgetRollover.execute({
+      budget: mockBudgetOct,
+      pastMonthBudget: mockBudgetSep,
+      pastMonthExpenses: pastExpenses,
+      targetMonth: 2,
+      resetRolloverOnYearStart: true,
+    });
+
+    expect(resultFeb.rolloverAmount).toBe(60000);
+    expect(resultFeb.effectiveLimit).toBe(160000);
+  });
 });

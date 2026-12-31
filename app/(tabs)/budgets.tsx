@@ -106,6 +106,16 @@ export default function BudgetsScreen() {
   const [calibrationSuggestions, setCalibrationSuggestions] = useState<RealisticBudgetSuggestion[]>([]);
   const [dismissedCalibrations, setDismissedCalibrations] = useState<Record<string, boolean>>({});
   const [suggestionsExpanded, setSuggestionsExpanded] = useState(false);
+  const [resetRolloverOnYearStart, setResetRolloverOnYearStart] = useState(false);
+
+  const getRolloverResetKey = (year: number) => `zenmoney:reset_rollover_year_${year}`;
+
+  const toggleYearStartRolloverReset = async () => {
+    const nextValue = !resetRolloverOnYearStart;
+    setResetRolloverOnYearStart(nextValue);
+    await AsyncStorage.setItem(getRolloverResetKey(selectedYear), nextValue ? '1' : '0').catch(() => {});
+    loadData();
+  };
 
   const getCalibrationDismissKey = (year: number, month: number) =>
     `zenmoney:dismissed_budget_calibrations_${year}_${month}`;
@@ -192,6 +202,15 @@ export default function BudgetsScreen() {
       const privacyBudgets = allBudgets.filter(b => 
         b.scope === 'family' || !b.ownerUserId || b.ownerUserId === currentUserId
       );
+
+      let shouldResetYearRollover = false;
+      if (selectedMonth === 1) {
+        const storedReset = await AsyncStorage.getItem(getRolloverResetKey(selectedYear)).catch(() => null);
+        shouldResetYearRollover = storedReset === '1';
+        setResetRolloverOnYearStart(shouldResetYearRollover);
+      } else {
+        setResetRolloverOnYearStart(false);
+      }
 
       // 2.1. Resolver presupuestos efectivos del mes actual (con soporte de Overrides)
       const resolvedCurrentMonth = ResolveEffectiveBudget.resolveAll(privacyBudgets, selectedYear, selectedMonth);
@@ -336,6 +355,8 @@ export default function BudgetsScreen() {
               pastMonthBudget: pastSubBudget,
               pastMonthExpenses,
               categories: loadedCats,
+              targetMonth: selectedMonth,
+              resetRolloverOnYearStart: shouldResetYearRollover,
             });
             subBaseLimit = rolloverRes.baseLimit;
             subRolloverAmount = rolloverRes.rolloverAmount;
@@ -407,6 +428,8 @@ export default function BudgetsScreen() {
               pastMonthBudget: pastParentBudget,
               pastMonthExpenses,
               categories: loadedCats,
+              targetMonth: selectedMonth,
+              resetRolloverOnYearStart: shouldResetYearRollover,
             });
             baseLimit = rolloverRes.baseLimit;
             rolloverAmount = rolloverRes.rolloverAmount;
@@ -1026,6 +1049,58 @@ export default function BudgetsScreen() {
             <MaterialCommunityIcons name="chevron-right" size={18} color={theme.customColors.textSecondary} />
           </View>
         </Surface>
+
+        {/* ─── CORTE ANUAL DE ROLLOVER (SOLO EN ENERO SI HAY ROLLOVER ACTIVO) ─── */}
+        {selectedMonth === 1 &&
+          budgetsProgress.some(
+            (b) => b.budget?.hasRollover || b.children?.some((c) => c.budget?.hasRollover)
+          ) && (
+            <Pressable
+              onPress={toggleYearStartRolloverReset}
+              style={({ pressed }) => ({
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                paddingHorizontal: 14,
+                paddingVertical: 10,
+                minHeight: 44,
+                marginBottom: 12,
+                borderRadius: 12,
+                opacity: pressed ? 0.8 : 1,
+                backgroundColor: theme.colors.surface,
+                borderWidth: 1,
+                borderColor: resetRolloverOnYearStart
+                  ? theme.colors.primary + '50'
+                  : theme.colors.outline + '25',
+              })}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                <MaterialCommunityIcons
+                  name={resetRolloverOnYearStart ? 'calendar-refresh' : 'history'}
+                  size={18}
+                  color={resetRolloverOnYearStart ? theme.colors.primary : theme.customColors.textSecondary}
+                />
+                <Text
+                  style={[
+                    theme.typography.caption,
+                    { color: theme.colors.onSurface, fontWeight: '600', flex: 1 },
+                  ]}
+                >
+                  {resetRolloverOnYearStart
+                    ? `Año ${selectedYear} iniciado en $0 (sin arrastrar dic)`
+                    : `Arrastrando saldo de dic ${selectedYear - 1}`}
+                </Text>
+              </View>
+              <Text
+                style={[
+                  theme.typography.caption,
+                  { color: theme.colors.primary, fontWeight: '700', marginLeft: 8 },
+                ]}
+              >
+                {resetRolloverOnYearStart ? 'Restaurar' : 'Reiniciar a $0'}
+              </Text>
+            </Pressable>
+          )}
 
         {/* ─── SECCIÓN: PRESUPUESTO POR CATEGORÍAS Y FILTRO DE ÁMBITO ──────────── */}
         <View style={{ marginBottom: 12 }}>

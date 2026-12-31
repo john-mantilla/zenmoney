@@ -8,6 +8,7 @@
 
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { View, StyleSheet, ScrollView, RefreshControl, Pressable, Platform, Dimensions } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { AppAlert } from '@/src/presentation/services/AppAlert';
 import { Text, Card, Button, Portal, Dialog, TextInput, HelperText, ActivityIndicator, List, Surface, IconButton, Menu, SegmentedButtons, FAB } from 'react-native-paper';
 import DateTimePicker, { DateTimePickerEvent } from '@react-native-community/datetimepicker';
@@ -88,6 +89,12 @@ export default function BillsScreen() {
   const [billType, setBillType] = useState<'expense' | 'transfer'>('expense');
   const [billTransferToAccountId, setBillTransferToAccountId] = useState('');
   const [showAccountMenu, setShowAccountMenu] = useState(false);
+
+  // Detalle y ajuste de Factura Proyectada de Tarjeta (intereses / cuota de manejo / proyección)
+  const [selectedCCStatement, setSelectedCCStatement] = useState<Transaction | null>(null);
+  const [ccExtraAmountText, setCcExtraAmountText] = useState('');
+  const [ccExtraNote, setCcExtraNote] = useState('');
+  const [savingCCAdjustment, setSavingCCAdjustment] = useState(false);
   const [editingBill, setEditingBill] = useState<Transaction | null>(null);
 
   // Estados para Flujo de Caja & Escenarios
@@ -165,6 +172,16 @@ export default function BillsScreen() {
       
       const statementBills: Transaction[] = [];
       const ccAccounts = loadedAccounts.filter(a => a.type === 'credit_card' && a.closingDay && a.paymentDay);
+
+      let adjustmentsMap: Record<string, { extraAmount: number; note?: string }> = {};
+      if (ccAccounts.length > 0) {
+        try {
+          const rawAdj = await AsyncStorage.getItem('zenmoney:cc_statement_adjustments');
+          if (rawAdj) adjustmentsMap = JSON.parse(rawAdj);
+        } catch {
+          adjustmentsMap = {};
+        }
+      }
       
       const targetMonths = [
         { year: currentYear, month: currentMonth },
@@ -233,6 +250,11 @@ export default function BillsScreen() {
             }
 
             if (totalInstallmentsSum > 0) {
+              const statementId = `cc-statement-${card.id}-${target.year}-${target.month}`;
+              const adj = adjustmentsMap[statementId];
+              const extraAmount = Number(adj?.extraAmount || 0);
+              const adjustedTotal = Math.max(0, totalInstallmentsSum + extraAmount);
+
               // Determinar si ya existe un abono/transferencia confirmado a esta tarjeta en este mes
               const isPaid = txs.some(tx => {
                 if (tx.type !== 'transfer' || tx.transferToAccountId !== card.id || tx.status !== 'confirmed') {
@@ -248,13 +270,13 @@ export default function BillsScreen() {
               const defaultSource = loadedAccounts.find(a => a.type === 'bank' && a.id !== card.id) || loadedAccounts[0];
 
               statementBills.push({
-                id: `cc-statement-${card.id}-${target.year}-${target.month}`,
+                id: statementId,
                 familyGroupId: card.familyGroupId,
                 accountId: defaultSource.id, // Origen por defecto
                 categoryId: null,
                 createdByUserId: '',
                 type: 'transfer',
-                amount: totalInstallmentsSum,
+                amount: adjustedTotal,
                 currency: 'COP',
                 description: `Pago Tarjeta: ${card.name}`,
                 merchantName: null,
@@ -268,6 +290,9 @@ export default function BillsScreen() {
                   isCCStatement: true,
                   cardId: card.id,
                   installmentsSum: totalInstallmentsSum,
+                  extraAmount,
+                  extraNote: adj?.note || '',
+                  detailsList: details,
                   details: details.join(', '),
                   dueDate: `${target.year}-${String(target.month).padStart(2, '0')}-${String(card.paymentDay).padStart(2, '0')}`
                 } as any,
@@ -573,10 +598,10 @@ export default function BillsScreen() {
 
   const openEditDialog = (bill: Transaction) => {
     if ((bill.aiMetadata as any)?.isCCStatement) {
-      AppAlert.alert(
-        'Factura Proyectada de Tarjeta',
-        'Esta factura es una estimación de tus cobros a cuotas consolidados. Para modificar este valor, puedes hacer un pago parcial al liquidarla, o editar las compras diferidas originales.'
-      );
+      const meta = bill.aiMetadata as any;
+      setSelectedCCStatement(bill);
+      setCcExtraAmountText(meta.extraAmount ? String(meta.extraAmount) : '');
+      setCcExtraNote(meta.extraNote || '');
       return;
     }
     setEditingBill(bill);
@@ -589,6 +614,32 @@ export default function BillsScreen() {
     setBillTransferToAccountId(bill.transferToAccountId || '');
     setErrorMsg(null);
     setIsDialogVisible(true);
+  };
+
+  const handleSaveCCAdjustment = async () => {
+    if (!selectedCCStatement) return;
+    setSavingCCAdjustment(true);
+    try {
+      const parsedExtra = Number(ccExtraAmountText.replace(/[^0-9.-]/g, '')) || 0;
+      const rawAdj = await AsyncStorage.getItem('zenmoney:cc_statement_adjustments');
+      const map: Record<string, { extraAmount: number; note?: string }> = rawAdj ? JSON.parse(rawAdj) : {};
+      if (parsedExtra === 0 && !ccExtraNote.trim()) {
+        delete map[selectedCCStatement.id];
+      } else {
+        map[selectedCCStatement.id] = {
+          extraAmount: parsedExtra,
+          note: ccExtraNote.trim() || undefined,
+        };
+      }
+      await AsyncStorage.setItem('zenmoney:cc_statement_adjustments', JSON.stringify(map));
+      setSelectedCCStatement(null);
+      await loadData(false);
+    } catch (err) {
+      console.error('[Bills] Error guardando ajuste CC:', err);
+      AppAlert.alert('Error', 'No se pudo guardar el ajuste de la factura.');
+    } finally {
+      setSavingCCAdjustment(false);
+    }
   };
 
   // Etiqueta de cuenta a mostrar en cada factura: destino (tarjeta/crédito) para
@@ -1125,37 +1176,58 @@ export default function BillsScreen() {
             {futureUnpaid.length > 0 && (
               <Card style={styles.summaryGroupCard}>
                 <View style={[styles.summaryGroupHeader, { backgroundColor: theme.colors.surfaceVariant }]}>
-                  <Text style={[theme.typography.h4, { color: theme.colors.primary, fontWeight: 'bold' }]}>
+                  <Text
+                    numberOfLines={2}
+                    style={[theme.typography.h4, { color: theme.colors.primary, fontWeight: 'bold', flex: 1, marginRight: 8 }]}
+                  >
                     PROYECTADAS / FUTURAS PENDIENTES
                   </Text>
-                  <AmountDisplay amount={futureUnpaid.reduce((s, b) => s + b.amount, 0)} size="sm" type="neutral" />
+                  <AmountDisplay
+                    amount={futureUnpaid.reduce((s, b) => s + b.amount, 0)}
+                    size="sm"
+                    type="neutral"
+                    style={{ flexShrink: 0 }}
+                  />
                 </View>
                 <Card.Content style={{ paddingVertical: 8 }}>
-                  {futureUnpaid.map(bill => (
-                    <List.Item
-                      key={bill.id}
-                      title={bill.description}
-                      titleStyle={{ color: theme.colors.primary, fontWeight: '500' }}
-                      onPress={() => openEditDialog(bill)}
-                      description={`Vence: ${parseLocalDate(bill.aiMetadata?.dueDate || bill.transactionDate).toLocaleDateString('es-CO', { day: 'numeric', month: 'short' })} • ${getBillAccountLabel(bill)}`}
-                      left={props => <List.Icon {...props} icon="calendar-clock" color={theme.colors.primary} />}
-                      right={() => (
-                        <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                          <AmountDisplay amount={bill.amount} size="sm" type="neutral" style={{ marginRight: 10 }} />
-                          <Button
-                            mode="contained"
-                            compact
-                            onPress={() => handlePayBill(bill)}
-                            style={{ backgroundColor: '#059669', borderRadius: 8 }}
-                            labelStyle={{ fontSize: 10, paddingHorizontal: 4 }}
-                          >
-                            Pagar
-                          </Button>
-                        </View>
-                      )}
-                      style={styles.listItemBottomBorder}
-                    />
-                  ))}
+                  {futureUnpaid.map(bill => {
+                    const destCardName = accounts.find(a => a.id === bill.transferToAccountId)?.name;
+                    const displayTitle = (bill.aiMetadata as any)?.isCCStatement && destCardName
+                      ? `Tarjeta ${destCardName}`
+                      : (bill.description || 'Factura');
+                    const dueLabel = parseLocalDate(bill.aiMetadata?.dueDate || bill.transactionDate).toLocaleDateString('es-CO', {
+                      day: 'numeric',
+                      month: 'short',
+                    });
+
+                    return (
+                      <List.Item
+                        key={bill.id}
+                        title={displayTitle}
+                        titleNumberOfLines={1}
+                        titleStyle={{ color: theme.colors.primary, fontWeight: '600' }}
+                        onPress={() => openEditDialog(bill)}
+                        description={`Vence: ${dueLabel}${(bill.aiMetadata as any)?.isCCStatement ? ' • Toca para ver cuotas' : ` • ${getBillAccountLabel(bill)}`}`}
+                        descriptionNumberOfLines={1}
+                        left={props => <List.Icon {...props} icon="calendar-clock" color={theme.colors.primary} />}
+                        right={() => (
+                          <View style={{ flexDirection: 'row', alignItems: 'center', flexShrink: 0 }}>
+                            <AmountDisplay amount={bill.amount} size="sm" type="neutral" style={{ marginRight: 10 }} />
+                            <Button
+                              mode="contained"
+                              compact
+                              onPress={() => handlePayBill(bill)}
+                              style={{ backgroundColor: '#059669', borderRadius: 8 }}
+                              labelStyle={{ fontSize: 11, paddingHorizontal: 4 }}
+                            >
+                              Pagar
+                            </Button>
+                          </View>
+                        )}
+                        style={styles.listItemBottomBorder}
+                      />
+                    );
+                  })}
                 </Card.Content>
               </Card>
             )}
@@ -1246,6 +1318,125 @@ export default function BillsScreen() {
         accounts={accounts}
         categories={categories}
       />
+
+      {/* ─── MODAL DETALLE Y AJUSTE DE FACTURA PROYECTADA DE TARJETA ─────── */}
+      <Portal>
+        <Dialog
+          visible={Boolean(selectedCCStatement)}
+          onDismiss={() => setSelectedCCStatement(null)}
+        >
+          <Dialog.Title>
+            {selectedCCStatement?.description || 'Factura Proyectada'}
+          </Dialog.Title>
+          <Dialog.Content style={{ gap: 10 }}>
+            {selectedCCStatement && (() => {
+              const meta = (selectedCCStatement.aiMetadata || {}) as any;
+              const baseSum = Number(meta.installmentsSum || selectedCCStatement.amount || 0);
+              const parsedExtra = Number(ccExtraAmountText.replace(/[^0-9.-]/g, '')) || 0;
+              const projectedTotal = Math.max(0, baseSum + parsedExtra);
+              const detailsList: string[] = Array.isArray(meta.detailsList)
+                ? meta.detailsList
+                : typeof meta.details === 'string' && meta.details
+                ? meta.details.split(', ')
+                : [];
+              const futureSameCard = allPendingBills
+                .filter(
+                  (b) =>
+                    (b.aiMetadata as any)?.isCCStatement &&
+                    b.transferToAccountId === selectedCCStatement.transferToAccountId &&
+                    b.transactionDate > selectedCCStatement.transactionDate
+                )
+                .sort((a, b) => a.transactionDate.localeCompare(b.transactionDate));
+
+              return (
+                <>
+                  <Text style={[theme.typography.caption, { color: theme.customColors.textSecondary }]}>
+                    Vence: {parseLocalDate(meta.dueDate || selectedCCStatement.transactionDate).toLocaleDateString('es-CO', {
+                      day: 'numeric',
+                      month: 'long',
+                      year: 'numeric',
+                    })}
+                  </Text>
+
+                  {detailsList.length > 0 && (
+                    <View style={{ gap: 4, marginTop: 4 }}>
+                      <Text style={[theme.typography.caption, { fontWeight: '700', color: theme.colors.onSurface }]}>
+                        Cuotas incluidas (${baseSum.toLocaleString('es-CO')}):
+                      </Text>
+                      {detailsList.map((d, idx) => (
+                        <Text key={idx} style={[theme.typography.caption, { color: theme.customColors.textSecondary }]}>
+                          • {d}
+                        </Text>
+                      ))}
+                    </View>
+                  )}
+
+                  <TextInput
+                    label="Cargos adicionales / ajuste (interés, manejo)"
+                    value={ccExtraAmountText}
+                    onChangeText={setCcExtraAmountText}
+                    keyboardType="numeric"
+                    mode="outlined"
+                    placeholder="Ej: 18000"
+                    dense
+                  />
+                  <TextInput
+                    label="Nota opcional del ajuste"
+                    value={ccExtraNote}
+                    onChangeText={setCcExtraNote}
+                    mode="outlined"
+                    placeholder="Ej: Cuota de manejo + interés"
+                    dense
+                  />
+
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 2 }}>
+                    <Text style={[theme.typography.bodySmall, { fontWeight: '700', color: theme.colors.onSurface }]}>
+                      Total a pagar:
+                    </Text>
+                    <Text style={[theme.typography.amountSmall, { color: theme.colors.primary }]}>
+                      ${projectedTotal.toLocaleString('es-CO')}
+                    </Text>
+                  </View>
+
+                  {futureSameCard.length > 0 && (
+                    <View style={{ marginTop: 6, paddingTop: 8, borderTopWidth: 1, borderTopColor: theme.colors.outline + '20', gap: 3 }}>
+                      <Text style={[theme.typography.caption, { fontWeight: '700', color: theme.customColors.textSecondary }]}>
+                        Próximos meses proyectados:
+                      </Text>
+                      {futureSameCard.map((fb) => (
+                        <Text key={fb.id} style={[theme.typography.caption, { color: theme.customColors.textSecondary }]}>
+                          • {parseLocalDate(fb.transactionDate).toLocaleDateString('es-CO', { month: 'short', year: 'numeric' })}: ${fb.amount.toLocaleString('es-CO')}
+                        </Text>
+                      ))}
+                    </View>
+                  )}
+                </>
+              );
+            })()}
+          </Dialog.Content>
+          <Dialog.Actions style={{ flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+            <Button onPress={() => setSelectedCCStatement(null)} disabled={savingCCAdjustment}>
+              Cerrar
+            </Button>
+            <Button onPress={handleSaveCCAdjustment} loading={savingCCAdjustment} disabled={savingCCAdjustment}>
+              Guardar ajuste
+            </Button>
+            {selectedCCStatement && (
+              <Button
+                mode="contained"
+                onPress={() => {
+                  const targetBill = selectedCCStatement;
+                  setSelectedCCStatement(null);
+                  handlePayBill(targetBill);
+                }}
+                style={{ backgroundColor: '#059669' }}
+              >
+                Pagar
+              </Button>
+            )}
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
     </View>
   );
 }

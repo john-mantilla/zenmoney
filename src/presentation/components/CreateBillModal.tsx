@@ -151,6 +151,31 @@ export const CreateBillModal: React.FC<CreateBillModalProps> = ({
     } catch (_) {}
   };
 
+  const handleSelectTransferCard = (acc: Account) => {
+    triggerHaptic();
+    setTransferToAccountId(acc.id);
+    setErrorMsg(null);
+
+    // Autocompletar la próxima fecha de pago si la tarjeta tiene día de pago configurado
+    if (!editingBill && acc.paymentDay) {
+      const now = new Date();
+      let targetYear = now.getFullYear();
+      let targetMonth = now.getMonth() + 1;
+      if (now.getDate() > acc.paymentDay) {
+        targetMonth += 1;
+        if (targetMonth > 12) {
+          targetMonth = 1;
+          targetYear += 1;
+        }
+      }
+      const lastDay = new Date(targetYear, targetMonth, 0).getDate();
+      const safeDay = Math.min(acc.paymentDay, lastDay);
+      setDate(
+        `${targetYear}-${String(targetMonth).padStart(2, '0')}-${String(safeDay).padStart(2, '0')}`
+      );
+    }
+  };
+
   const handleSave = async () => {
     triggerHaptic();
     const numAmount = parseFormattedAmount(amount);
@@ -158,7 +183,13 @@ export const CreateBillModal: React.FC<CreateBillModalProps> = ({
       setErrorMsg('Por favor ingresa un monto válido mayor a 0.');
       return;
     }
-    if (!description.trim()) {
+    const destCard = accounts.find((a) => a.id === transferToAccountId);
+    const finalDescription =
+      billType === 'transfer'
+        ? description.trim() || `Pago Tarjeta: ${destCard?.name || 'Crédito'}`
+        : description.trim();
+
+    if (billType === 'expense' && !finalDescription) {
       setErrorMsg('Por favor ingresa una descripción para la factura.');
       return;
     }
@@ -178,7 +209,7 @@ export const CreateBillModal: React.FC<CreateBillModalProps> = ({
     setSaving(true);
     try {
       await onSave({
-        description: description.trim(),
+        description: finalDescription,
         amount: numAmount,
         date,
         accountId,
@@ -309,12 +340,14 @@ export const CreateBillModal: React.FC<CreateBillModalProps> = ({
                         color={billType === 'expense' ? theme.customColors.expense : theme.customColors.textSecondary}
                       />
                       <Text
+                        numberOfLines={1}
                         style={[
                           theme.typography.button,
                           {
-                            fontSize: 13,
+                            fontSize: 12,
                             color: billType === 'expense' ? theme.customColors.expense : theme.customColors.textSecondary,
                             fontWeight: billType === 'expense' ? '700' : '500',
+                            flexShrink: 1,
                           },
                         ]}
                       >
@@ -341,12 +374,14 @@ export const CreateBillModal: React.FC<CreateBillModalProps> = ({
                         color={billType === 'transfer' ? theme.customColors.transfer : theme.customColors.textSecondary}
                       />
                       <Text
+                        numberOfLines={1}
                         style={[
                           theme.typography.button,
                           {
-                            fontSize: 13,
+                            fontSize: 12,
                             color: billType === 'transfer' ? theme.customColors.transfer : theme.customColors.textSecondary,
                             fontWeight: billType === 'transfer' ? '700' : '500',
+                            flexShrink: 1,
                           },
                         ]}
                       >
@@ -385,25 +420,27 @@ export const CreateBillModal: React.FC<CreateBillModalProps> = ({
                     </View>
                   </View>
 
-                  {/* Campo Descripción */}
-                  <View style={styles.inputGroup}>
-                    <Text style={[theme.typography.label, { color: theme.customColors.textSecondary, marginBottom: 6 }]}>
-                      DESCRIPCIÓN DE LA FACTURA
-                    </Text>
-                    <TextInput
-                      value={description}
-                      onChangeText={(txt) => {
-                        setDescription(txt);
-                        setErrorMsg(null);
-                      }}
-                      placeholder="Ej: Recibo de la Luz, Internet Claro, Cuota Carro"
-                      mode="outlined"
-                      outlineColor={theme.colors.outline + '40'}
-                      activeOutlineColor={theme.colors.primary}
-                      style={styles.outlinedInput}
-                      left={<TextInput.Icon icon="pencil-outline" color={theme.colors.primary} />}
-                    />
-                  </View>
+                  {/* Campo Descripción (solo para Gasto / Servicio; en Pago Tarjeta se autogenera) */}
+                  {billType === 'expense' && (
+                    <View style={styles.inputGroup}>
+                      <Text style={[theme.typography.label, { color: theme.customColors.textSecondary, marginBottom: 6 }]}>
+                        DESCRIPCIÓN DE LA FACTURA
+                      </Text>
+                      <TextInput
+                        value={description}
+                        onChangeText={(txt) => {
+                          setDescription(txt);
+                          setErrorMsg(null);
+                        }}
+                        placeholder="Ej: Recibo de la Luz, Internet Claro, Cuota Carro"
+                        mode="outlined"
+                        outlineColor={theme.colors.outline + '40'}
+                        activeOutlineColor={theme.colors.primary}
+                        style={styles.outlinedInput}
+                        left={<TextInput.Icon icon="pencil-outline" color={theme.colors.primary} />}
+                      />
+                    </View>
+                  )}
 
                   {/* Selector de Fecha de Vencimiento */}
                   <View style={styles.inputGroup}>
@@ -595,10 +632,7 @@ export const CreateBillModal: React.FC<CreateBillModalProps> = ({
                             return (
                               <Pressable
                                 key={acc.id}
-                                onPress={() => {
-                                  triggerHaptic();
-                                  setTransferToAccountId(acc.id);
-                                }}
+                                onPress={() => handleSelectTransferCard(acc)}
                                 style={[
                                   styles.accountCardOption,
                                   {
