@@ -230,6 +230,22 @@ export default function SettingsScreen() {
             onPress={() => router.push('/settings/family')}
             style={styles.menuItem}
           />
+          <Divider style={{ backgroundColor: theme.colors.outline + '15' }} />
+
+          <List.Item
+            title="Exportar e Importar Datos"
+            titleStyle={{ fontWeight: '600', color: theme.colors.onSurface }}
+            description="Respaldo completo JSON y exportación Excel"
+            descriptionStyle={{ color: theme.customColors.textSecondary, fontSize: 12 }}
+            left={props => (
+              <View style={[styles.iconCircle, { backgroundColor: '#0EA5E915' }]}>
+                <MaterialCommunityIcons name="database-export-outline" size={20} color="#0EA5E9" />
+              </View>
+            )}
+            right={props => <List.Icon {...props} icon="chevron-right" color={theme.customColors.textSecondary} />}
+            onPress={() => router.push('/settings/data-backup' as any)}
+            style={styles.menuItem}
+          />
         </Surface>
 
         {/* ─── HÁBITOS ATÓMICOS Y SAFE-TO-SPEND ──────────────────────────── */}
